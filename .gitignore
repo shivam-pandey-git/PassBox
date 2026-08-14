@@ -1,0 +1,47 @@
+# ==============================================================================
+# PassBox Project Root Git Ignore Specification
+# ==============================================================================
+
+# Python & Bytecode Caching
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.dylib
+*.dll
+
+# Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing, Coverage & Linting Caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# Build & Packaging
+build/
+dist/
+*.egg-info/
+
+# Sensitive Local Data & Vault Security
+*.xlsx
+*.xls
+passwords.xlsx
+master_auth.json
+backups/
+*.csv
+*.json
+
+# OS & Editor Metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
