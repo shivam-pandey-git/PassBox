@@ -18,6 +18,7 @@ from rich.text import Text
 
 from passbox.ui.theme import (
     console,
+    print_two_tone_banner,
     COLOR_PRIMARY,
     COLOR_SUCCESS,
     COLOR_WARNING,
@@ -31,18 +32,8 @@ from passbox.ui.theme import (
 
 
 def display_header() -> None:
-    """Display the main application header banner."""
-    header_text = Text()
-    header_text.append("📦 PASSBOX", style="bold cyan")
-    header_text.append(" — Secure CLI Password Vault", style="dim white")
-
-    panel = Panel(
-        Align.center(header_text),
-        border_style="cyan",
-        padding=(0, 2),
-    )
-    console.print(panel)
-    console.print()
+    """Display the main application dual-tone Braille header banner."""
+    print_two_tone_banner("PASSBOX", spacing=2)
 
 
 def display_password_box(password: str) -> None:
