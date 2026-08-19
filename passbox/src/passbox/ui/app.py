@@ -99,6 +99,13 @@ RESULT_ACTION_ITEMS = [
     {"key": "back", "icon": "↩", "title": "Back to Generator"},
 ]
 
+CHECKER_ACTION_ITEMS = [
+    {"key": "test_again", "num": "1", "icon": "🔄", "title": "Test Another Password", "badge": "Evaluate"},
+    {"key": "copy", "num": "2", "icon": "📋", "title": "Copy Evaluated Password", "badge": "Clipboard"},
+    {"key": "save", "num": "3", "icon": "💾", "title": "Save to Vault", "badge": "New Entry"},
+    {"key": "back", "num": "4", "icon": "↩", "title": "Back to Main Menu", "badge": "Main Hub"},
+]
+
 
 class PassBoxState:
     """Global interactive UI state machine."""
@@ -113,15 +120,19 @@ class PassBoxState:
             "category": 0,
             "result": 0,
             "custom_row": 0,
+            "checker": 0,
         }
         self.custom_strength_idx: int = 2  # High
         self.custom_length: int = 16
         self.last_gen_params: Dict[str, Any] = {}
         self.generated_password: str = ""
         self.strength_info: Dict[str, Any] = {}
+        self.evaluated_password: str = ""
+        self.evaluated_strength_info: Dict[str, Any] = {}
         self.flash_message: str = ""
         self.active_category_items: List[dict] = []
         self.exit_action: Optional[Tuple[str, Any]] = None
+
 
     @property
     def current_view(self) -> str:
@@ -136,6 +147,9 @@ class PassBoxState:
         if len(self.view_stack) > 1:
             return self.view_stack.pop()
         return None
+
+
+from prompt_toolkit.utils import get_cwidth
 
 
 def create_framed_header_window():
@@ -154,8 +168,9 @@ def create_framed_header_window():
 
         if term_width < 72:
             for idx, line in enumerate(MICRO_BLOCK_LOGO):
-                pad_l = max(0, (inner_w - len(line)) // 2)
-                pad_r = max(0, inner_w - pad_l - len(line))
+                cw = get_cwidth(line)
+                pad_l = max(0, (inner_w - cw) // 2)
+                pad_r = max(0, inner_w - pad_l - cw)
                 tokens.append(("class:border", "|"))
                 tokens.append(("", " " * pad_l))
                 tokens.append(("class:logo_top" if idx == 0 else "class:logo_bottom", line))
@@ -195,15 +210,20 @@ def create_framed_header_window():
                     rendered_chars.append(glyph_slice)
 
                 line_str = spacer.join(rendered_chars)
+                cw = get_cwidth(line_str)
+                pad_l_line = max(0, (inner_w - cw) // 2)
+                pad_r_line = max(0, inner_w - pad_l_line - cw)
+
                 tokens.append(("class:border", "|"))
-                tokens.append(("", " " * pad_l))
+                tokens.append(("", " " * pad_l_line))
                 tokens.append(("class:logo_top" if line_idx < 3 else "class:logo_bottom", line_str))
-                tokens.append(("", " " * pad_r))
+                tokens.append(("", " " * pad_r_line))
                 tokens.append(("class:border", "|\n"))
 
         # Subtitle Row
-        sub_l = max(0, (inner_w - len(SUBTITLE_TEXT)) // 2)
-        sub_r = max(0, inner_w - sub_l - len(SUBTITLE_TEXT))
+        sub_cw = get_cwidth(SUBTITLE_TEXT)
+        sub_l = max(0, (inner_w - sub_cw) // 2)
+        sub_r = max(0, inner_w - sub_l - sub_cw)
         tokens.append(("class:border", "|"))
         tokens.append(("", " " * sub_l))
         tokens.append(("class:subtitle", SUBTITLE_TEXT))
@@ -259,16 +279,19 @@ def create_framed_footer_window(state: PassBoxState):
 
         tokens = [("class:border", border_top)]
 
-        if term_width >= 78:
-            gap = max(1, inner_w - len(s_left) - len(s_right))
+        s_left_cw = get_cwidth(s_left)
+        s_right_cw = get_cwidth(s_right)
+
+        if term_width >= 78 and inner_w >= (s_left_cw + s_right_cw + 1):
+            gap = max(1, inner_w - s_left_cw - s_right_cw)
             tokens.append(("class:border", "|"))
             tokens.append(("class:status_left", s_left))
             tokens.append(("", " " * gap))
             tokens.append(("class:status_right", s_right))
             tokens.append(("class:border", "|\n"))
         else:
-            pad = max(0, (inner_w - len(s_right)) // 2)
-            rem = max(0, inner_w - pad - len(s_right))
+            pad = max(0, (inner_w - s_right_cw) // 2)
+            rem = max(0, inner_w - pad - s_right_cw)
             tokens.append(("class:border", "|"))
             tokens.append(("", " " * pad))
             tokens.append(("class:status_right", s_right))
@@ -282,44 +305,59 @@ def create_framed_footer_window(state: PassBoxState):
 
 
 def render_list_items(items: List[dict], selected_idx: int, inner_w: int, term_width: int) -> List[Tuple[str, str]]:
-    """Helper to render floating card list rows."""
+    """Helper to render floating card list rows with pixel-perfect get_cwidth right border."""
     tokens = []
-    card_w = min(inner_w - 4, 56 if term_width >= 72 else 36)
+    card_w = min(inner_w - 4, 60 if term_width >= 72 else 36)
     menu_l = max(0, (inner_w - card_w) // 2)
-    menu_r = max(0, inner_w - menu_l - card_w)
 
     for idx, item in enumerate(items):
         is_sel = (idx == selected_idx)
         tokens.append(("class:border", "|"))
         tokens.append(("", " " * menu_l))
 
+        cursor = "  ▶  " if is_sel else "     "
+        icon_str = f"{item.get('icon', '•')}  "
+        title_str = item.get("title", "")
+        badge_val = item.get("badge", "")
+
         if term_width >= 72:
-            title_aligned = item.get("title", "").ljust(25)
-            b_str = "[" + item.get("badge", "") + "]"
-            badge_aligned = b_str.rjust(22)
+            title_field = f"{title_str:<26}"
+            badge_field = f" [{badge_val}]" if badge_val else ""
+            
+            # Measure exact visible width
+            row_visible = cursor + icon_str + title_field + badge_field
+            row_cw = get_cwidth(row_visible)
+            row_r = max(0, inner_w - menu_l - row_cw)
 
             if is_sel:
-                tokens.append(("class:cursor", "  ▶  "))
-                tokens.append(("class:icon", f"{item.get('icon', '•')} "))
-                tokens.append(("class:selected_title", title_aligned))
-                tokens.append(("class:selected_badge", f" {badge_aligned}"))
+                tokens.append(("class:cursor", cursor))
+                tokens.append(("class:icon", icon_str))
+                tokens.append(("class:selected_title", title_field))
+                if badge_field:
+                    tokens.append(("class:selected_badge", badge_field))
             else:
-                tokens.append(("", "     "))
-                tokens.append(("class:icon", f"{item.get('icon', '•')} "))
-                tokens.append(("class:unselected_title", title_aligned))
-                tokens.append(("class:unselected_badge", f" {badge_aligned}"))
+                tokens.append(("", cursor))
+                tokens.append(("class:icon", icon_str))
+                tokens.append(("class:unselected_title", title_field))
+                if badge_field:
+                    tokens.append(("class:unselected_badge", badge_field))
+            tokens.append(("", " " * row_r))
         else:
-            title_aligned = item.get("title", "")[:22].ljust(22)
-            if is_sel:
-                tokens.append(("class:cursor", " ▶ "))
-                tokens.append(("class:icon", f"{item.get('icon', '•')} "))
-                tokens.append(("class:selected_title", title_aligned))
-            else:
-                tokens.append(("", "   "))
-                tokens.append(("class:icon", f"{item.get('icon', '•')} "))
-                tokens.append(("class:unselected_title", title_aligned))
+            title_field = f"{title_str[:22]:<22}"
+            row_visible = cursor + icon_str + title_field
+            row_cw = get_cwidth(row_visible)
+            row_r = max(0, inner_w - menu_l - row_cw)
 
-        tokens.append(("", " " * menu_r))
+            if is_sel:
+                tokens.append(("class:cursor", cursor))
+                tokens.append(("class:icon", icon_str))
+                tokens.append(("class:selected_title", title_field))
+            else:
+                tokens.append(("", cursor))
+                tokens.append(("class:icon", icon_str))
+                tokens.append(("class:unselected_title", title_field))
+            tokens.append(("", " " * row_r))
+
         tokens.append(("class:border", "|\n"))
 
         # Spacer row between items
@@ -328,6 +366,7 @@ def render_list_items(items: List[dict], selected_idx: int, inner_w: int, term_w
         tokens.append(("class:border", "|\n"))
 
     return tokens
+
 
 
 def create_body_window(state: PassBoxState):
@@ -405,20 +444,18 @@ def create_body_window(state: PassBoxState):
             cur_len = state.custom_length
             card_w = min(inner_w - 4, 60 if term_width >= 72 else 36)
             pad_l = max(0, (inner_w - card_w) // 2)
-            pad_r = max(0, inner_w - pad_l - card_w)
             indent = " " * pad_l
 
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "┌── CUSTOM PASSWORD STUDIO ───────────────────────────────┐" + (" " * pad_r)))
-            tokens.append(("class:border", "|\n"))
+            box_top = "┌── CUSTOM PASSWORD STUDIO ───────────────────────────────┐"
+            box_mid = f"│  Active Profile: {st_preset['name']:<8} │ Length: {cur_len:>2} chars                  │"
+            box_bot = "└─────────────────────────────────────────────────────────┘"
 
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + f"│  Active Profile: {st_preset['name']:<8} │ Length: {cur_len:>2} chars                  │" + (" " * pad_r)))
-            tokens.append(("class:border", "|\n"))
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "└─────────────────────────────────────────────────────────┘" + (" " * pad_r)))
-            tokens.append(("class:border", "|\n"))
+            for box_line in [box_top, box_mid, box_bot]:
+                cw = get_cwidth(box_line)
+                pad_r = max(0, inner_w - pad_l - cw)
+                tokens.append(("class:border", "|"))
+                tokens.append(("", indent + box_line + (" " * pad_r)))
+                tokens.append(("class:border", "|\n"))
 
             tokens.append(("class:border", "|"))
             tokens.append(("", " " * inner_w))
@@ -432,17 +469,23 @@ def create_body_window(state: PassBoxState):
                     st_labels.append(f"[ {p['name']} ]")
             st_dial = " ── ".join(st_labels)
 
+            cursor_0 = " ▶ " if state.selected["custom_row"] == 0 else "   "
+            title_0 = "1. 📊 Strength Level : "
+            badge_0 = f"◄  {st_dial}  ►" if state.selected["custom_row"] == 0 else f"   {st_dial}   "
+            row_0_cw = get_cwidth(cursor_0 + title_0 + badge_0)
+            row_0_r = max(0, inner_w - pad_l - row_0_cw)
+
             tokens.append(("class:border", "|"))
             tokens.append(("", indent))
             if state.selected["custom_row"] == 0:
-                tokens.append(("class:cursor", " ▶ "))
-                tokens.append(("class:selected_title", "1. 📊 Strength Level : "))
-                tokens.append(("class:selected_badge", f"◄  {st_dial}  ►"))
+                tokens.append(("class:cursor", cursor_0))
+                tokens.append(("class:selected_title", title_0))
+                tokens.append(("class:selected_badge", badge_0))
             else:
-                tokens.append(("", "   "))
-                tokens.append(("class:unselected_title", "1. 📊 Strength Level : "))
-                tokens.append(("class:unselected_badge", f"   {st_dial}   "))
-            tokens.append(("", " " * pad_r))
+                tokens.append(("", cursor_0))
+                tokens.append(("class:unselected_title", title_0))
+                tokens.append(("class:unselected_badge", badge_0))
+            tokens.append(("", " " * row_0_r))
             tokens.append(("class:border", "|\n"))
 
             slider_len = 20
@@ -450,43 +493,61 @@ def create_body_window(state: PassBoxState):
             knob_pos = int(pct * (slider_len - 1))
             slider_bar = "─" * knob_pos + "●" + "─" * (slider_len - 1 - knob_pos)
 
+            cursor_1 = " ▶ " if state.selected["custom_row"] == 1 else "   "
+            title_1 = "2. 📏 Password Length: "
+            badge_1 = f"◄ [ {cur_len:>2} chars ] {slider_bar} ►" if state.selected["custom_row"] == 1 else f"  [ {cur_len:>2} chars ] {slider_bar}  "
+            row_1_cw = get_cwidth(cursor_1 + title_1 + badge_1)
+            row_1_r = max(0, inner_w - pad_l - row_1_cw)
+
             tokens.append(("class:border", "|"))
             tokens.append(("", indent))
             if state.selected["custom_row"] == 1:
-                tokens.append(("class:cursor", " ▶ "))
-                tokens.append(("class:selected_title", "2. 📏 Password Length: "))
-                tokens.append(("class:selected_badge", f"◄ [ {cur_len:>2} chars ] {slider_bar} ►"))
+                tokens.append(("class:cursor", cursor_1))
+                tokens.append(("class:selected_title", title_1))
+                tokens.append(("class:selected_badge", badge_1))
             else:
-                tokens.append(("", "   "))
-                tokens.append(("class:unselected_title", "2. 📏 Password Length: "))
-                tokens.append(("class:unselected_badge", f"  [ {cur_len:>2} chars ] {slider_bar}  "))
-            tokens.append(("", " " * pad_r))
+                tokens.append(("", cursor_1))
+                tokens.append(("class:unselected_title", title_1))
+                tokens.append(("class:unselected_badge", badge_1))
+            tokens.append(("", " " * row_1_r))
             tokens.append(("class:border", "|\n"))
+
+            cursor_2 = " ▶ " if state.selected["custom_row"] == 2 else "   "
+            title_2 = "3. 🎲 Generate Password                "
+            badge_2 = "[ Press Enter to Roll ]" if state.selected["custom_row"] == 2 else "[ Ready ]"
+            row_2_cw = get_cwidth(cursor_2 + title_2 + badge_2)
+            row_2_r = max(0, inner_w - pad_l - row_2_cw)
 
             tokens.append(("class:border", "|"))
             tokens.append(("", indent))
             if state.selected["custom_row"] == 2:
-                tokens.append(("class:cursor", " ▶ "))
-                tokens.append(("class:selected_title", "3. 🎲 Generate Password                "))
-                tokens.append(("class:selected_badge", "[ Press Enter to Roll ]"))
+                tokens.append(("class:cursor", cursor_2))
+                tokens.append(("class:selected_title", title_2))
+                tokens.append(("class:selected_badge", badge_2))
             else:
-                tokens.append(("", "   "))
-                tokens.append(("class:unselected_title", "3. 🎲 Generate Password                "))
-                tokens.append(("class:unselected_badge", "[ Ready ]"))
-            tokens.append(("", " " * pad_r))
+                tokens.append(("", cursor_2))
+                tokens.append(("class:unselected_title", title_2))
+                tokens.append(("class:unselected_badge", badge_2))
+            tokens.append(("", " " * row_2_r))
             tokens.append(("class:border", "|\n"))
+
+            cursor_3 = " ▶ " if state.selected["custom_row"] == 3 else "   "
+            title_3 = "4. ↩  Back to Presets Menu             "
+            badge_3 = "[ Return ]"
+            row_3_cw = get_cwidth(cursor_3 + title_3 + badge_3)
+            row_3_r = max(0, inner_w - pad_l - row_3_cw)
 
             tokens.append(("class:border", "|"))
             tokens.append(("", indent))
             if state.selected["custom_row"] == 3:
-                tokens.append(("class:cursor", " ▶ "))
-                tokens.append(("class:selected_title", "4. ↩  Back to Presets Menu             "))
-                tokens.append(("class:selected_badge", "[ Return ]"))
+                tokens.append(("class:cursor", cursor_3))
+                tokens.append(("class:selected_title", title_3))
+                tokens.append(("class:selected_badge", badge_3))
             else:
-                tokens.append(("", "   "))
-                tokens.append(("class:unselected_title", "4. ↩  Back to Presets Menu             "))
-                tokens.append(("class:unselected_badge", "[ Return ]"))
-            tokens.append(("", " " * pad_r))
+                tokens.append(("", cursor_3))
+                tokens.append(("class:unselected_title", title_3))
+                tokens.append(("class:unselected_badge", badge_3))
+            tokens.append(("", " " * row_3_r))
             tokens.append(("class:border", "|\n"))
 
             for _ in range(pad_bot):
@@ -507,7 +568,7 @@ def create_body_window(state: PassBoxState):
                 tokens.append(("class:border", "|\n"))
 
             pwd = state.generated_password
-            box_width = min(inner_w - 4, max(42, len(pwd) + 16))
+            box_width = min(inner_w - 4, max(42, get_cwidth(pwd) + 16))
             pad_left = max(0, (inner_w - box_width) // 2)
             pad_right = max(0, inner_w - pad_left - box_width)
             indent = " " * pad_left
@@ -546,8 +607,9 @@ def create_body_window(state: PassBoxState):
             meter = "█" * filled + "░" * (bar_len - filled)
 
             info_line = f"Strength: [{meter}] {score}/100 · {rating}"
-            info_pad = max(0, (inner_w - len(info_line)) // 2)
-            info_rem = max(0, inner_w - info_pad - len(info_line))
+            info_cw = get_cwidth(info_line)
+            info_pad = max(0, (inner_w - info_cw) // 2)
+            info_rem = max(0, inner_w - info_pad - info_cw)
             tokens.append(("class:border", "|"))
             tokens.append(("", (" " * info_pad)))
             tokens.append(("class:selected_badge", info_line))
@@ -556,8 +618,9 @@ def create_body_window(state: PassBoxState):
 
             tokens.append(("class:border", "|"))
             if state.flash_message:
-                flash_pad = max(0, (inner_w - len(state.flash_message)) // 2)
-                flash_rem = max(0, inner_w - flash_pad - len(state.flash_message))
+                flash_cw = get_cwidth(state.flash_message)
+                flash_pad = max(0, (inner_w - flash_cw) // 2)
+                flash_rem = max(0, inner_w - flash_pad - flash_cw)
                 tokens.append(("", (" " * flash_pad)))
                 tokens.append(("class:selected_badge", f"{state.flash_message}"))
                 tokens.append(("", (" " * flash_rem)))
@@ -567,21 +630,29 @@ def create_body_window(state: PassBoxState):
 
             act_w = min(inner_w - 4, 46)
             act_l = max(0, (inner_w - act_w) // 2)
-            act_r = max(0, inner_w - act_l - act_w)
-            act_indent = " " * act_l
 
             for idx, item in enumerate(RESULT_ACTION_ITEMS):
                 is_sel = (idx == state.selected["result"])
+                cursor = "  ▶  " if is_sel else "     "
+                icon_str = f"{item['icon']}  "
+                title_str = f"{item['title']:<26}"
+                row_visible = cursor + icon_str + title_str
+                row_cw = get_cwidth(row_visible)
+                row_r = max(0, inner_w - act_l - row_cw)
+
                 tokens.append(("class:border", "|"))
-                tokens.append(("", act_indent))
+                tokens.append(("", " " * act_l))
                 if is_sel:
-                    tokens.append(("class:cursor", "  ▶  "))
-                    tokens.append(("class:selected_title", f"{item['icon']} {item['title']:<34}"))
+                    tokens.append(("class:cursor", cursor))
+                    tokens.append(("class:icon", icon_str))
+                    tokens.append(("class:selected_title", title_str))
                 else:
-                    tokens.append(("", "     "))
-                    tokens.append(("class:unselected_title", f"{item['icon']} {item['title']:<34}"))
-                tokens.append(("", " " * act_r))
+                    tokens.append(("", cursor))
+                    tokens.append(("class:icon", icon_str))
+                    tokens.append(("class:unselected_title", title_str))
+                tokens.append(("", " " * row_r))
                 tokens.append(("class:border", "|\n"))
+
 
             for _ in range(pad_bot):
                 tokens.append(("class:border", "|"))
@@ -1148,3 +1219,94 @@ def select_settings_menu(output: Optional[Any] = None) -> Optional[str]:
         hotkey_text=" [↑/↓] Navigate  •  [Enter] Select  •  [1-4] Jump  •  [q] Back ",
         output=output,
     )
+
+
+def show_notice_modal_screen(
+    title: str,
+    message_lines: List[str],
+    status_left: str = " ● NOTICE ",
+    hotkey_text: str = " [Enter] Continue  •  [q] Return ",
+    output: Optional[Any] = None,
+) -> None:
+    """
+    Render any notice, success, or confirmation card inside the full-screen Yellow ASCII Framed Container.
+    """
+    def get_modal_formatted_text():
+        try:
+            term_width = get_app().output.get_size().columns
+            term_height = get_app().output.get_size().rows
+        except Exception:
+            size = shutil.get_terminal_size(fallback=(80, 24))
+            term_width, term_height = size.columns, size.lines
+
+        inner_w = max(10, term_width - 2)
+        tokens = []
+
+        header_rows = 10 if term_width >= 72 else 5
+        footer_rows = 3
+        content_rows = len(message_lines) + 4
+
+        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
+        extra_rows = max(0, available_body_rows - content_rows)
+        pad_top = extra_rows // 2
+        pad_bottom = extra_rows - pad_top
+
+        for _ in range(pad_top):
+            tokens.append(("class:border", "|"))
+            tokens.append(("", " " * inner_w))
+            tokens.append(("class:border", "|\n"))
+
+        max_line_cw = max((get_cwidth(l) for l in message_lines), default=40)
+        card_w = min(inner_w - 4, max(52, max_line_cw + 6))
+        pad_l = max(0, (inner_w - card_w) // 2)
+        indent = " " * pad_l
+
+        title_cw = get_cwidth(title)
+        dash_len = max(0, card_w - title_cw - 5)
+        box_top = "┌── " + title + " " + ("─" * dash_len) + "┐"
+        cw_top = get_cwidth(box_top)
+        tokens.append(("class:border", "|"))
+        tokens.append(("", indent + box_top + (" " * max(0, inner_w - pad_l - cw_top))))
+        tokens.append(("class:border", "|\n"))
+
+        for l in message_lines:
+            l_cw = get_cwidth(l)
+            rem_space = max(0, card_w - 4 - l_cw)
+            line_str = "│ " + l + (" " * rem_space) + " │"
+            cw_l = get_cwidth(line_str)
+            tokens.append(("class:border", "|"))
+            tokens.append(("", indent + line_str + (" " * max(0, inner_w - pad_l - cw_l))))
+            tokens.append(("class:border", "|\n"))
+
+        box_bot = "└" + ("─" * (card_w - 2)) + "┘"
+        cw_bot = get_cwidth(box_bot)
+        tokens.append(("class:border", "|"))
+        tokens.append(("", indent + box_bot + (" " * max(0, inner_w - pad_l - cw_bot))))
+        tokens.append(("class:border", "|\n"))
+
+        for _ in range(pad_bottom):
+            tokens.append(("class:border", "|"))
+            tokens.append(("", " " * inner_w))
+            tokens.append(("class:border", "|\n"))
+
+        return tokens
+
+    kb = KeyBindings()
+    @kb.add("enter")
+    @kb.add("space")
+    @kb.add("q")
+    @kb.add("escape")
+    def _exit_modal(event):
+        event.app.exit()
+
+    menu_control = FormattedTextControl(get_modal_formatted_text)
+    app = create_passbox_app(
+        body_content=menu_control,
+        custom_key_bindings=kb,
+        full_screen=True,
+        output=output,
+        status_left=status_left,
+        hotkey_text=hotkey_text,
+    )
+    app.run()
+
