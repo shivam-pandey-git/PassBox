@@ -10,7 +10,7 @@ cryptographically secure.
 
 import secrets
 import string
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from passbox.config import DEFAULT_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH
 
 # Character set definitions using Python standard string constants
@@ -24,7 +24,7 @@ STANDARD_SYMBOLS = "!@#$%^&*"
 BANK_SAFE_SYMBOLS = "@#$%*-_"
 
 # Preset configurations for common use cases
-PRESETS = {
+PRESETS: Dict[str, Dict[str, Any]] = {
     "🌐 Social Media": {
         "length": 16,
         "include_lowercase": True,

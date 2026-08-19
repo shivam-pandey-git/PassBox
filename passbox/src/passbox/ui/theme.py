@@ -12,6 +12,7 @@ Connections:
 import sys
 import os
 import shutil
+from typing import Optional
 from rich.console import Console
 from rich.style import Style
 from rich.theme import Theme
@@ -112,85 +113,116 @@ def _safe_print(text_str: str = "") -> None:
             pass
 
 
+SUBTITLE_TEXT = "Secure Password Generator & Manager"
+
+# Micro 2-line ASCII block logo for compact viewports (< 72 columns)
+MICRO_BLOCK_LOGO = [
+    "█▀█ ▄▀█ █▀ █▀ █▄▄ █▀█ ▀▄▀",
+    "█▀▀ █▀█ ▄█ ▄█ █▄█ █▄█ █ █",
+]
+
+
+def get_header_ansi(
+    term_width: Optional[int] = None, text: str = "PASSBOX", spacing: int = 2
+) -> str:
+    """
+    Generate the ANSI-formatted PassBox header string dynamically sized for term_width.
+
+    - Large viewports (>= 72 cols): 7-line high-density two-tone Braille logo.
+    - Narrow viewports (< 72 cols): 2-line micro block ASCII logo.
+    - All viewports: Centered subtitle 'Secure Password Generator & Manager'.
+    """
+    if term_width is None:
+        try:
+            from prompt_toolkit.application.current import get_app
+            app = get_app()
+            term_width = app.output.get_size().columns
+        except Exception:
+            term_width = shutil.get_terminal_size(fallback=(80, 24)).columns
+
+    text = text.upper()
+    lines = []
+
+    # RESPONSIVE FALLBACK: Compact 2-line block logo if viewport is narrow
+    if term_width < 72:
+        for idx, line in enumerate(MICRO_BLOCK_LOGO):
+            color = GREY if idx == 0 else DARK_YELLOW
+            pad_left = max(0, (term_width - len(line)) // 2)
+            pad_str = " " * pad_left
+            lines.append(f"{pad_str}{BOLD}{color}{line}{RESET}")
+    else:
+        # FULL BANNER: High-density 7-line Braille pattern
+        dot_height = 28
+        char_width = 16
+        spacer = " " * spacing
+
+        braille_weights = [
+            [0x01, 0x08],  # Row 0: dot 1, dot 4
+            [0x02, 0x10],  # Row 1: dot 2, dot 5
+            [0x04, 0x20],  # Row 2: dot 3, dot 6
+            [0x40, 0x80],  # Row 3: dot 7, dot 8
+        ]
+
+        total_lines = dot_height // 4
+        split_line_idx = total_lines // 2
+
+        num_chars = sum(1 for char in text if char in BITROSTER)
+        cells_per_char = char_width // 2
+        visual_len = (num_chars * cells_per_char) + (max(0, num_chars - 1) * spacing)
+        left_padding = max(0, (term_width - visual_len) // 2)
+        pad_str = " " * left_padding
+
+        for line_idx, row_start in enumerate(range(0, dot_height, 4)):
+            color = GREY if line_idx < split_line_idx else DARK_YELLOW
+            rendered_chars = []
+
+            for char in text:
+                if char not in BITROSTER:
+                    continue
+                matrix = BITROSTER[char]
+                glyph_slice = ""
+
+                for col_start in range(0, char_width, 2):
+                    byte_code = 0
+                    for dy in range(4):
+                        for dx in range(2):
+                            y = row_start + dy
+                            x = col_start + dx
+                            if (
+                                y < dot_height
+                                and x < char_width
+                                and matrix[y][x] == 1
+                            ):
+                                byte_code |= braille_weights[dy][dx]
+
+                    glyph_slice += chr(0x2800 + byte_code)
+
+                rendered_chars.append(glyph_slice)
+
+            lines.append(f"{pad_str}{BOLD}{color}{spacer.join(rendered_chars)}{RESET}")
+
+    # Subtitle: Centered across all viewports
+    sub_padding = max(0, (term_width - len(SUBTITLE_TEXT)) // 2)
+    sub_pad_str = " " * sub_padding
+    lines.append(f"{sub_pad_str}\033[38;2;160;160;160m{SUBTITLE_TEXT}{RESET}")
+
+    return "\n" + "\n".join(lines) + "\n"
+
+
 def print_two_tone_banner(text: str = "PASSBOX", spacing: int = 2) -> None:
-    """
-    Renders text by converting a 2D binary grid into Unicode Braille patterns
-    with a dual-tone split (Grey upper half, Dark Yellow lower half).
-    Centering is dynamically applied based on terminal size.
-    """
+    """Print the responsive two-tone header banner safely to stdout."""
     if sys.stdout and hasattr(sys.stdout, "reconfigure"):
         try:
             sys.stdout.reconfigure(encoding="utf-8")
         except Exception:
             pass
+    _safe_print(get_header_ansi(text=text, spacing=spacing))
 
-    text = text.upper()
-    dot_height = 28
-    char_width = 16
-    spacer = " " * spacing
 
-    # Braille 2x4 bit positioning weights
-    braille_weights = [
-        [0x01, 0x08],  # Row 0: dot 1, dot 4
-        [0x02, 0x10],  # Row 1: dot 2, dot 5
-        [0x04, 0x20],  # Row 2: dot 3, dot 6
-        [0x40, 0x80],  # Row 3: dot 7, dot 8
-    ]
-
-    total_lines = dot_height // 4  # Total output lines = 7
-    split_line_idx = total_lines // 2  # Top 3 lines grey, bottom 4 lines dark yellow
-
-    # Get terminal width for horizontal centering
-    try:
-        term_width = shutil.get_terminal_size(fallback=(80, 24)).columns
-    except Exception:
-        term_width = 80
-
-    # Calculate exact unstyled string length for centering
-    num_chars = sum(1 for char in text if char in BITROSTER)
-    cells_per_char = char_width // 2  # 8 Braille characters per glyph
-    visual_len = (num_chars * cells_per_char) + (max(0, num_chars - 1) * spacing)
-    left_padding = max(0, (term_width - visual_len) // 2)
-    pad_str = " " * left_padding
-
-    _safe_print()
-    # Outer loop: steps down 4 dot rows per terminal line
-    for line_idx, row_start in enumerate(range(0, dot_height, 4)):
-        # Select color based on vertical split position
-        color = GREY if line_idx < split_line_idx else DARK_YELLOW
-        rendered_chars = []
-
-        # Middle loop: processes each glyph horizontally
-        for char in text:
-            if char not in BITROSTER:
-                continue
-            matrix = BITROSTER[char]
-            glyph_slice = ""
-
-            # Inner loop: steps across 2 dot columns per Braille cell
-            for col_start in range(0, char_width, 2):
-                byte_code = 0
-
-                # Bitwise packing loop: encodes 2x4 dots into 1 character byte
-                for dy in range(4):
-                    for dx in range(2):
-                        y = row_start + dy
-                        x = col_start + dx
-                        if (
-                            y < dot_height
-                            and x < char_width
-                            and matrix[y][x] == 1
-                        ):
-                            byte_code |= braille_weights[dy][dx]
-
-                # Map to Unicode Braille Pattern plane (0x2800)
-                glyph_slice += chr(0x2800 + byte_code)
-
-            rendered_chars.append(glyph_slice)
-
-        # Output the compiled scanline with the respective tone and centering padding
-        _safe_print(f"{pad_str}{BOLD}{color}{spacer.join(rendered_chars)}{RESET}")
-    _safe_print()
+def get_header_formatted_text(text: str = "PASSBOX"):
+    """Return prompt_toolkit ANSI FormattedText object dynamically evaluated on each redraw."""
+    from prompt_toolkit.formatted_text import ANSI
+    return ANSI(get_header_ansi(text=text))
 
 
 # Color Palette Tokens

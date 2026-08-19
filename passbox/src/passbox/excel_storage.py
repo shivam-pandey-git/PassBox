@@ -6,6 +6,7 @@ stored in `passwords.xlsx` with automatic file permission hardening.
 """
 
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple, Any
 
@@ -181,7 +182,7 @@ def save_credential(
 
 def get_all_credentials(
     file_path: Optional[Path] = None, mask_passwords: bool = True
-) -> List[Dict[str, str]]:
+) -> List[Dict[str, Any]]:
     """
     Retrieve all saved credentials from Excel storage.
 
@@ -190,7 +191,7 @@ def get_all_credentials(
         mask_passwords (bool): If True, passwords are returned as '••••••••'.
 
     Returns:
-        List[Dict[str, str]]: List of credential dictionaries.
+        List[Dict[str, Any]]: List of credential dictionaries.
     """
     target_path = ensure_excel_file_exists(file_path)
     wb = openpyxl.load_workbook(target_path)
@@ -235,12 +236,9 @@ def get_all_credentials(
     return credentials
 
 
-from difflib import SequenceMatcher
-
-
 def search_credentials(
     query: str, file_path: Optional[Path] = None, mask_passwords: bool = True
-) -> List[Dict[str, str]]:
+) -> List[Dict[str, Any]]:
     """
     Intelligent fuzzy & partial search across Service Name, Username, Category, and Notes.
 
