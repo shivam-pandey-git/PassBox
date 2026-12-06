@@ -1,8 +1,10 @@
 # ==============================================================================
-# PassBox Project Root Git Ignore Specification
+# PassBox Git Ignore Specification
 # ==============================================================================
 
+# ------------------------------------------------------------------------------
 # Python & Bytecode Caching
+# ------------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
 *$py.class
@@ -10,38 +12,77 @@ __pycache__/
 *.dylib
 *.dll
 
+# ------------------------------------------------------------------------------
 # Virtual Environments
+# ------------------------------------------------------------------------------
 .venv/
 venv/
 env/
 ENV/
+env.bak/
+venv.bak/
 
+# ------------------------------------------------------------------------------
 # Testing, Coverage & Linting Caches
+# ------------------------------------------------------------------------------
 .pytest_cache/
 .coverage
 .coverage.*
 htmlcov/
 .tox/
+.nox/
 .mypy_cache/
 .ruff_cache/
+.hypothesis/
 
-# Build & Packaging
+# ------------------------------------------------------------------------------
+# Build, Distribution & Packaging Artifacts
+# ------------------------------------------------------------------------------
 build/
 dist/
 *.egg-info/
+.eggs/
+*.egg
+*.manifest
+*.spec
 
-# Sensitive Local Data & Vault Security
+# ------------------------------------------------------------------------------
+# Sensitive Local Data & Vault Security (PREVENT CREDENTIAL LEAKS)
+# ------------------------------------------------------------------------------
 *.xlsx
 *.xls
 passwords.xlsx
+test_passwords.xlsx
 master_auth.json
 backups/
 *.csv
 *.json
+scratch/
 
-# OS & Editor Metadata
+# ------------------------------------------------------------------------------
+# Operating System Metadata
+# ------------------------------------------------------------------------------
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
 Desktop.ini
+
+# ------------------------------------------------------------------------------
+# IDE & Editor Local Settings
+# ------------------------------------------------------------------------------
 .vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 .idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/

@@ -1,26 +1,32 @@
 """
 Password Strength & Entropy Analyzer Flow (`passbox.ui.strength_flow`).
 
-Features a 3-Column Studio Dashboard inside the Yellow Classic ASCII Framed Container:
+Features an interactive Strength Dashboard inside the PassBox framed container:
   1. Interactive Password Input Screen (Typed / Pasted live in full-screen frame)
-  2. 3-Column Strength Dashboard:
-     - Left Column: Character Breakdown & Entropy Evaluation Table
-     - Center Column: Glowing Password Output, Score (0-100), and Visual Meter
-     - Right Column: Contextual Actions (Test Another, Copy, Save to Vault, Back)
+  2. Strength Dashboard: Score (0-100), Visual Meter, Bit Entropy, Composition, and Actions
 """
 
-import shutil
-from typing import Optional, Dict, Any, List
-from prompt_toolkit.application import Application
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.layout import Layout, HSplit, Window
-from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.utils import get_cwidth
+from typing import Any, Optional
 
-from passbox.strength import evaluate_password_strength
+from prompt_toolkit.application.current import get_app
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout.controls import FormattedTextControl
+
 from passbox.clipboard import copy_to_clipboard
+from passbox.strength import evaluate_password_strength
 from passbox.ui.app import create_passbox_app
+from passbox.ui.components import (
+    append_blank_frame_rows,
+    append_card_chrome,
+    append_card_row,
+    append_centered_notice,
+    card_chrome_lines,
+    compute_body_padding,
+    compute_card_geometry,
+    get_terminal_dimensions,
+    make_box_row,
+    truncate_cwidth,
+)
 
 CHECKER_ACTIONS = [
     {"key": "again", "icon": "🔄", "title": "Test Another"},
@@ -31,62 +37,25 @@ CHECKER_ACTIONS = [
 
 
 def prompt_strength_password_screen(output: Optional[Any] = None) -> Optional[str]:
-    """
-    Prompt user to type or paste a password directly inside the Yellow Classic ASCII frame.
-    """
+    """Prompt user to type or paste a password directly inside the PassBox frame."""
     user_text = [""]
 
     def get_input_formatted_text():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
+        term_width, term_height = get_terminal_dimensions(get_app)
+        inner_w, pad_top, pad_bottom = compute_body_padding(term_width, term_height, 8)
+        card_w, pad_l, indent, box_inner_w = compute_card_geometry(inner_w, max_w=86, ratio=0.76)
+        box_top, box_div, box_bot, _ = card_chrome_lines(
+            "PASSWORD STRENGTH EVALUATOR", box_inner_w
+        )
+        box_sub = "│" + make_box_row("  Type or paste password to evaluate:", "", box_inner_w) + "│"
+        display_pwd = truncate_cwidth(user_text[0], box_inner_w - 8, from_start=True)
+        box_input = "│" + make_box_row(f"  >  {display_pwd}", "", box_inner_w) + "│"
 
-        inner_w = max(10, term_width - 2)
         tokens = []
-
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
-        content_rows = 8
-
-        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-        extra_rows = max(0, available_body_rows - content_rows)
-        pad_top = extra_rows // 2
-        pad_bottom = extra_rows - pad_top
-
-        for _ in range(pad_top):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
-        card_w = min(inner_w - 4, 54)
-        pad_l = max(0, (inner_w - card_w) // 2)
-        indent = " " * pad_l
-
-        box_top = "┌── PASSWORD STRENGTH EVALUATOR ───────────────────┐"
-        box_sub = "│ Type or paste password to evaluate:              │"
-        box_div = "├──────────────────────────────────────────────────┤"
-        
-        display_pwd = user_text[0]
-        if len(display_pwd) > 36:
-            display_pwd = "..." + display_pwd[-33:]
-        box_input = f"│ > {display_pwd:<46} │"
-        box_bot = "└──────────────────────────────────────────────────┘"
-
-        for b_line in [box_top, box_sub, box_div, box_input, box_bot]:
-            cw = get_cwidth(b_line)
-            pad_r = max(0, inner_w - pad_l - cw)
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + b_line + (" " * pad_r)))
-            tokens.append(("class:border", "|\n"))
-
-        for _ in range(pad_bottom):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
+        append_blank_frame_rows(tokens, pad_top, inner_w)
+        for line in (box_top, box_sub, box_div, box_input, box_bot):
+            append_card_chrome(tokens, line, inner_w, pad_l, indent)
+        append_blank_frame_rows(tokens, pad_bottom, inner_w)
         return tokens
 
     kb = KeyBindings()
@@ -94,7 +63,7 @@ def prompt_strength_password_screen(output: Optional[Any] = None) -> Optional[st
     @kb.add("<any>")
     def _any_key(event):
         for c in event.data:
-            if c not in ["\r", "\n", "\t"]:
+            if c not in ("\r", "\n", "\t"):
                 user_text[0] += c
 
     @kb.add("backspace")
@@ -104,61 +73,40 @@ def prompt_strength_password_screen(output: Optional[Any] = None) -> Optional[st
 
     @kb.add("enter")
     def _enter(event):
-        if user_text[0].strip():
-            event.app.exit(result=user_text[0].strip())
-        else:
-            event.app.exit(result=None)
+        entered = user_text[0].strip()
+        event.app.exit(result=entered if entered else None)
 
     @kb.add("escape")
     @kb.add("c-c")
     def _cancel(event):
         event.app.exit(result=None)
 
-    menu_control = FormattedTextControl(get_input_formatted_text)
     app = create_passbox_app(
-        body_content=menu_control,
+        body_content=FormattedTextControl(get_input_formatted_text),
         custom_key_bindings=kb,
         full_screen=True,
         output=output,
         status_left=" ● ENTER PASSWORD ",
         hotkey_text=" [Type/Paste] Key  •  [Enter] Evaluate  •  [Esc] Cancel ",
     )
-
     return app.run()
 
 
 def render_strength_dashboard_screen(pwd: str) -> Optional[str]:
-    """
-    Render the 3-Column Password Strength Dashboard in Yellow Classic ASCII frame.
-    """
+    """Render the unified Password Strength Dashboard inside the PassBox frame."""
     strength_info = evaluate_password_strength(pwd)
     selected_idx = [0]
     last_flash_msg = [""]
 
     def get_dashboard_formatted_text():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
-
-        inner_w = max(10, term_width - 2)
-        tokens = []
-
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
-        content_rows = 12
-
-        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-        extra_rows = max(0, available_body_rows - content_rows)
-        pad_top = extra_rows // 2
-        pad_bottom = extra_rows - pad_top
-
-        for _ in range(pad_top):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
+        term_width, term_height = get_terminal_dimensions(get_app)
+        inner_w, pad_top, pad_bottom = compute_body_padding(term_width, term_height, 15)
+        card_w, pad_l, indent, box_inner_w = compute_card_geometry(
+            inner_w, max_w=108, ratio=0.84
+        )
+        top_bar, div_bar, bot_bar, empty_row = card_chrome_lines(
+            "PASSWORD STRENGTH EVALUATION", box_inner_w
+        )
 
         score = strength_info.get("score", 0)
         rating = strength_info.get("rating", "STRONG")
@@ -166,130 +114,89 @@ def render_strength_dashboard_screen(pwd: str) -> Optional[str]:
         details = strength_info.get("details", {})
 
         l_len = details.get("length", len(pwd))
-        l_low = details.get("lowercase", 0)
-        l_upp = details.get("uppercase", 0)
-        l_num = details.get("numbers", 0)
-        l_sym = details.get("symbols", 0)
+        l_low = details.get("lowercase", sum(1 for c in pwd if c.islower()))
+        l_upp = details.get("uppercase", sum(1 for c in pwd if c.isupper()))
+        l_num = details.get("numbers", sum(1 for c in pwd if c.isdigit()))
+        l_sym = details.get("symbols", max(0, l_len - l_low - l_upp - l_num))
+        m_low = "✓" if l_low > 0 else "✗"
+        m_upp = "✓" if l_upp > 0 else "✗"
+        m_num = "✓" if l_num > 0 else "✗"
+        m_sym = "✓" if l_sym > 0 else "✗"
 
-        bar_len = 10
-        filled = int((score / 100) * bar_len)
-        meter = "█" * filled + "░" * (bar_len - filled)
+        tokens = []
+        append_blank_frame_rows(tokens, pad_top, inner_w)
+        append_card_chrome(tokens, top_bar, inner_w, pad_l, indent)
+        append_card_chrome(tokens, empty_row, inner_w, pad_l, indent)
 
-        if term_width >= 78:
-            col1_w = 22
-            col2_w = 30
-            col3_w = 22
-            gap = 2
-            total_content_w = col1_w + gap + col2_w + gap + col3_w
-            pad_left = max(0, (inner_w - total_content_w) // 2)
+        pwd_disp = truncate_cwidth(pwd, box_inner_w - 6)
+        from prompt_toolkit.utils import get_cwidth
 
-            lines_c1 = [
-                ("┌── METRICS ─────────┐", "class:unselected_badge"),
-                (f"│ Length    : {l_len:>6} │", "class:unselected_title"),
-                (f"│ Lowercase : {l_low:>6} │", "class:unselected_title"),
-                (f"│ Uppercase : {l_upp:>6} │", "class:unselected_title"),
-                (f"│ Digits    : {l_num:>6} │", "class:unselected_title"),
-                (f"│ Symbols   : {l_sym:>6} │", "class:unselected_title"),
-                (f"│ Entropy   :{entropy:>5.1f} b │", "class:selected_badge"),
-                ("└────────────────────┘", "class:unselected_badge"),
-            ]
-
-            pwd_show = pwd if len(pwd) <= 24 else pwd[:21] + "..."
-            lines_c2 = [
-                ("┌── EVALUATED PASSWORD ──────┐", "class:unselected_badge"),
-                (f"│ {pwd_show:^26} │", "class:header"),
-                ("├────────────────────────────┤", "class:unselected_badge"),
-                (f"│ Score: {score:>3}/100 [{meter}] │", "class:selected_badge"),
-                (f"│ Rating: {rating:^18} │", "class:selected_title"),
-                ("└────────────────────────────┘", "class:unselected_badge"),
-                ("", ""),
-                ("", ""),
-            ]
-
-            lines_c3 = [
-                ("┌── ACTIONS ─────────┐", "class:unselected_badge"),
-            ]
-            for idx, act in enumerate(CHECKER_ACTIONS):
-                is_sel = (idx == selected_idx[0])
-                c_icon = act["icon"]
-                c_title = act["title"]
-                if is_sel:
-                    lines_c3.append((f"│ ▶ {c_icon} {c_title:<12}│", "class:selected_title"))
-                else:
-                    lines_c3.append((f"│   {c_icon} {c_title:<12}│", "class:unselected_title"))
-            lines_c3.append(("└────────────────────┘", "class:unselected_badge"))
-            while len(lines_c3) < 8:
-                lines_c3.append(("", ""))
-
-            for r in range(8):
-                t1, s1 = lines_c1[r] if r < len(lines_c1) else ("", "")
-                t2, s2 = lines_c2[r] if r < len(lines_c2) else ("", "")
-                t3, s3 = lines_c3[r] if r < len(lines_c3) else ("", "")
-
-                t1_pad = t1 + (" " * max(0, col1_w - get_cwidth(t1)))
-                t2_pad = t2 + (" " * max(0, col2_w - get_cwidth(t2)))
-                t3_pad = t3 + (" " * max(0, col3_w - get_cwidth(t3)))
-
-                row_visual = (" " * pad_left) + t1_pad + (" " * gap) + t2_pad + (" " * gap) + t3_pad
-                row_cw = get_cwidth(row_visual)
-                pad_r = max(0, inner_w - row_cw)
-
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * pad_left))
-                tokens.append((s1 or "", t1_pad))
-                tokens.append(("", " " * gap))
-                tokens.append((s2 or "", t2_pad))
-                tokens.append(("", " " * gap))
-                tokens.append((s3 or "", t3_pad))
-                tokens.append(("", " " * pad_r))
-                tokens.append(("class:border", "|\n"))
-
-        else:
-            box_width = min(inner_w - 4, 38)
-            pad_left = max(0, (inner_w - box_width) // 2)
-            indent = " " * pad_left
-
-            pwd_show = pwd if len(pwd) <= 30 else pwd[:27] + "..."
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "┌── EVALUATED PASSWORD ─────────────┐\n"))
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + f"│ {pwd_show:^33} │\n"))
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + f"│ Score: {score:>3}/100 [{meter}] │\n"))
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "└───────────────────────────────────┘\n"))
-
-            for idx, act in enumerate(CHECKER_ACTIONS):
-                is_sel = (idx == selected_idx[0])
-                cursor = " ▶ " if is_sel else "   "
-                act_str = f"{cursor}{act['icon']} {act['title']:<24}"
-                act_cw = get_cwidth(act_str)
-                act_r = max(0, inner_w - pad_left - act_cw)
-
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent))
-                tokens.append(("class:selected_title" if is_sel else "class:unselected_title", act_str))
-                tokens.append(("", " " * act_r))
-                tokens.append(("class:border", "|\n"))
-
+        pwd_cw = get_cwidth(pwd_disp)
+        p_pad = max(0, (box_inner_w - pwd_cw) // 2)
+        p_rem = max(0, box_inner_w - p_pad - pwd_cw)
+        pad_r = max(0, inner_w - pad_l - card_w)
         tokens.append(("class:border", "|"))
-        if last_flash_msg[0]:
-            flash_cw = get_cwidth(last_flash_msg[0])
-            flash_pad = max(0, (inner_w - flash_cw) // 2)
-            flash_rem = max(0, inner_w - flash_pad - flash_cw)
-            tokens.append(("", (" " * flash_pad)))
-            tokens.append(("class:selected_badge", f"{last_flash_msg[0]}"))
-            tokens.append(("", (" " * flash_rem)))
-            last_flash_msg[0] = ""
-        else:
-            tokens.append(("", " " * inner_w))
+        tokens.append(("", indent + "│" + (" " * p_pad)))
+        tokens.append(("class:header", pwd_disp))
+        tokens.append(("", (" " * p_rem) + "│" + (" " * pad_r)))
         tokens.append(("class:border", "|\n"))
 
-        for _ in range(pad_bottom):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
+        append_card_chrome(tokens, empty_row, inner_w, pad_l, indent)
+        append_card_chrome(tokens, div_bar, inner_w, pad_l, indent)
 
+        meter_len = max(6, min(20, box_inner_w - 58))
+        filled = int((score / 100) * meter_len)
+        meter = "█" * filled + "░" * (meter_len - filled)
+        if box_inner_w >= 70:
+            meta_left = f"  Rating: {rating} · Score: [{meter}] {score}/100"
+            meta_right = f"Entropy: ~{entropy:.1f} Bits  "
+        else:
+            meta_left = f"  Score: [{meter}] {score}/100"
+            meta_right = f"~{entropy:.0f}b  "
+        append_card_row(
+            tokens, meta_left, meta_right, card_w, box_inner_w, inner_w, pad_l, indent, ""
+        )
+
+        if box_inner_w >= 88:
+            comp_left = f"  Composition: [{m_low} a-z Lower: {l_low}]  [{m_upp} A-Z Upper: {l_upp}]"
+            comp_right = f"[{m_num} 0-9 Digits: {l_num}]  [{m_sym} Symbols: {l_sym}]  "
+        elif box_inner_w >= 74:
+            comp_left = f"  Composition: [{m_low} Lower: {l_low}] [{m_upp} Upper: {l_upp}]"
+            comp_right = f"[{m_num} Digits: {l_num}] [{m_sym} Symbols: {l_sym}]  "
+        elif box_inner_w >= 62:
+            comp_left = f"  Composition: [{m_low} a-z: {l_low}] [{m_upp} A-Z: {l_upp}]"
+            comp_right = f"[{m_num} 0-9: {l_num}] [{m_sym} Sym: {l_sym}]  "
+        else:
+            comp_left = f"  Composition: [{m_low} Low] [{m_upp} Upp] [{m_num} Num] [{m_sym} Sym]"
+            comp_right = f"Len: {l_len}c  "
+        append_card_row(
+            tokens, comp_left, comp_right, card_w, box_inner_w, inner_w, pad_l, indent, ""
+        )
+
+        append_card_chrome(tokens, div_bar, inner_w, pad_l, indent)
+
+        for idx, act in enumerate(CHECKER_ACTIONS):
+            is_sel = idx == selected_idx[0]
+            cursor = " ▶ " if is_sel else "   "
+            badge_str = f"[{act['badge']}]" if act.get("badge") else ""
+            append_card_row(
+                tokens,
+                f"{cursor}{idx + 1}. {act['icon']} {act['title']}",
+                badge_str,
+                card_w,
+                box_inner_w,
+                inner_w,
+                pad_l,
+                indent,
+                "class:selected_bar" if is_sel else "class:unselected_title",
+            )
+
+        append_card_chrome(tokens, bot_bar, inner_w, pad_l, indent)
+        if last_flash_msg[0]:
+            flash = last_flash_msg[0]
+            last_flash_msg[0] = ""
+            append_centered_notice(tokens, flash, inner_w)
+        append_blank_frame_rows(tokens, pad_bottom, inner_w)
         return tokens
 
     kb = KeyBindings()
@@ -340,9 +247,8 @@ def render_strength_dashboard_screen(pwd: str) -> Optional[str]:
             return _jump
         kb.add(str(i + 1))(_make_jump(i))
 
-    menu_control = FormattedTextControl(get_dashboard_formatted_text)
     app = create_passbox_app(
-        body_content=menu_control,
+        body_content=FormattedTextControl(get_dashboard_formatted_text),
         custom_key_bindings=kb,
         full_screen=True,
         status_left=" ● STRENGTH ANALYZER ",

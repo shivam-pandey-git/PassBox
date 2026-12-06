@@ -1,46 +1,101 @@
 # 🔐 PassBox (`pbx`)
 
-**PassBox** is a simple, secure, and polished terminal-based password generator and credential manager built with Python 3.11+.
+**PassBox** is a terminal password generator and local password manager built with Python 3.11+.
+
+> [!NOTE]
+> **Learning / Showcase Project**: PassBox uses a hashed master password (PBKDF2-HMAC-SHA256) to lock the app, while saved passwords in `passwords.xlsx` and exported backups are stored locally in plain text with OS file permissions (`0600`). Do not use it as a production password manager.
 
 ## Features
 
-- 🔑 **Master Password Authentication**: Secure initial setup & login protection powered by PBKDF2-HMAC-SHA256 hashing with unique 16-byte random salts and constant-time digest verification.
-- 🎲 **Cryptographically Secure Password Generator**: Uses Python's standard `secrets` library to produce unpredictable passwords with customizable character categories and guaranteed category enforcement.
-- 💪 **Password Strength Evaluation**: Analyze password complexity and receive actionable feedback.
-- 📋 **Seamless Clipboard Integration**: Quickly copy generated passwords with automated fallback error handling.
-- 📊 **Excel Storage (`passwords.xlsx`)**: Local encrypted-by-permission storage inside your operating system's standard application data folder (`platformdirs`).
-- 🛡️ **Hardened Permissions**: Automatic file permission restriction (`0600`) and folder restriction (`0700`).
-- 👁️ **Password Masking & Confirmation**: Credentials are never displayed in plaintext without explicit user confirmation.
-- 💻 **Polished Terminal Interface**: Beautiful interactive menus using `rich` and `questionary`.
+- 🔑 **Master Password Login**: Locks the app with PBKDF2-HMAC-SHA256, a random salt, and constant-time checks.
+- 🎲 **Password Generator**: Uses Python's `secrets` module with presets (Social Media, Banking, Work & Email, PIN, Device, and Custom).
+- 💪 **Strength Checker**: Gives a score, bit entropy, character counts, and improvement tips.
+- 🛡️ **Vault Security Audit**: Finds weak, missing, and reused passwords.
+- 📋 **Copy to Clipboard**: Quickly copies generated or saved passwords.
+- 📊 **Local Vault & Backup**: Saves entries in `passwords.xlsx` in your OS app-data folder (`platformdirs`) with JSON/CSV export and import.
+- 💻 **Terminal UI**: Full-screen keyboard menu built with `prompt_toolkit` and `rich`.
 
-## Installation
+---
 
-```bash
-pip install -e .
+## One-Time Setup
+
+Make sure **Python 3.11+** is installed on your computer.
+
+### 1. Download or clone this repository
+Open a terminal inside the downloaded/cloned folder (the folder that has `setup_once.py`).
+
+### 2. Run the one-time setup script
+Copy and run this command once:
+
+**Windows:**
+```powershell
+python setup_once.py
 ```
 
-## Usage
-
-### Interactive Menu
-Simply run:
+**macOS / Linux:**
 ```bash
+python3 setup_once.py
+```
+
+This single command automatically creates the `.venv` virtual folder, installs all required and optional dependencies, and installs `pbx`. You only need to run it once.
+
+---
+
+## How to Run PassBox
+
+After setup is done, activate `.venv` and run `pbx` from the root folder:
+
+**Windows (PowerShell):**
+```powershell
+.\.venv\Scripts\Activate.ps1
 pbx
 ```
 
-### CLI Subcommands
-```bash
-# Generate default 16-character password
-pbx generate
-
-# Generate custom length password
-pbx generate --length 20
-
-# View version
-pbx --version
+**Windows (CMD):**
+```bat
+.\.venv\Scripts\activate.bat
+pbx
 ```
 
-## Running Tests
+**macOS / Linux:**
+```bash
+source .venv/bin/activate
+pbx
+```
 
+On first launch, you will create a master password (at least 8 characters).
+
+### Quick CLI Commands
+```bash
+pbx generate               # Generate a 16-character password
+pbx generate --length 20   # Generate a 20-character password
+pbx generate --copy        # Generate and copy to clipboard
+pbx --version              # Show app version
+```
+
+### Run Tests
+With `.venv` active:
 ```bash
 pytest
 ```
+
+---
+
+## Repository Layout
+
+```text
+├── setup_once.py              # One-time setup script
+├── README.md                  # Project guide
+├── LICENSE                    # MIT License
+├── .gitignore                 # Git ignore rules
+└── passbox/
+    ├── src/passbox/           # Source code & terminal UI
+    ├── tests/                 # Pytest test suite
+    ├── pyproject.toml         # Package config (`pbx`)
+    ├── requirements.txt       # App dependencies
+    └── requirements-dev.txt   # Dev & test dependencies
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

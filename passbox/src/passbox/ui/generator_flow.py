@@ -1,74 +1,43 @@
 """
 Password Generator Flow & Custom Studio (`passbox.ui.generator_flow`).
 
-Provides a seamless 3-step responsive generation journey with Yellow Classic ASCII Borders:
+Provides a 3-step responsive generation journey inside the PassBox frame:
   1. Preset & Type Selection Menu (Social, Banking, Work, PIN, Custom)
   2. Custom Studio Page with Live Interactive Sliders (Strength & Length dials)
   3. Generated Password Dashboard & Action Menu (Copy, Roll Again, Save to Vault)
 """
 
-import shutil
-from typing import Optional, Dict, Any, List
-from prompt_toolkit.application import Application
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.layout import Layout, HSplit, Window
-from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.key_binding import KeyBindings
+from typing import Any, Dict, Optional
 
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout.controls import FormattedTextControl
+
+from passbox.clipboard import copy_to_clipboard
 from passbox.generator import (
-    generate_password,
+    BANK_SAFE_SYMBOLS,
     PRESETS,
     STANDARD_SYMBOLS,
-    BANK_SAFE_SYMBOLS,
     SYMBOL_CHARS,
+    generate_password,
 )
 from passbox.strength import evaluate_password_strength
-from passbox.clipboard import copy_to_clipboard
-from passbox.ui.app import create_passbox_app, select_floating_card_menu
+from passbox.ui.app import (
+    PRESET_MENU_ITEMS,
+    STRENGTH_PRESETS,
+    create_passbox_app,
+    select_floating_card_menu,
+)
+from passbox.ui.components import (
+    append_blank_frame_rows,
+    append_centered_notice,
+    compute_body_padding,
+    get_terminal_dimensions,
+)
 from passbox.ui.widgets import interactive_pin_slider
-
-PRESET_MENU_ITEMS = [
-    {"key": "custom", "icon": "🛠️", "title": "Create Custom Password", "badge": "Live Sliders & Dials"},
-    {"key": "social", "icon": "🌐", "title": "Social Media", "badge": "16 chars · Standard"},
-    {"key": "banking", "icon": "🏦", "title": "Banking & Financial", "badge": "14 chars · Safe Symbols"},
-    {"key": "work", "icon": "📧", "title": "Work & Email", "badge": "20 chars · High Entropy"},
-    {"key": "pin", "icon": "💳", "title": "ATM / UPI PIN", "badge": "4/6/8 Digits Numeric"},
-    {"key": "device", "icon": "💻", "title": "Device", "badge": "12 chars · Alphanumeric"},
-    {"key": "back", "icon": "↩", "title": "Back to Main Menu", "badge": "Main Dashboard"},
-]
-
-STRENGTH_PRESETS = [
-    {
-        "name": "Low",
-        "desc": "Letters only (a-z, A-Z)",
-        "include_lowercase": True,
-        "include_uppercase": True,
-        "include_numbers": False,
-        "include_symbols": False,
-    },
-    {
-        "name": "Medium",
-        "desc": "Letters + Numbers (a-z, A-Z, 0-9)",
-        "include_lowercase": True,
-        "include_uppercase": True,
-        "include_numbers": True,
-        "include_symbols": False,
-    },
-    {
-        "name": "High",
-        "desc": "Letters + Numbers + Symbols (All Sets)",
-        "include_lowercase": True,
-        "include_uppercase": True,
-        "include_numbers": True,
-        "include_symbols": True,
-    },
-]
 
 
 def select_preset_menu(output: Optional[Any] = None) -> Optional[str]:
-    """
-    Step 1: Preset & Type Selection Menu with Yellow Classic ASCII Borders.
-    """
+    """Step 1: Preset & Type Selection Menu inside the PassBox frame."""
     return select_floating_card_menu(
         menu_items=PRESET_MENU_ITEMS,
         status_left=" ● PRESETS MENU ",
@@ -78,41 +47,18 @@ def select_preset_menu(output: Optional[Any] = None) -> Optional[str]:
 
 
 def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
-    """
-    Step 2: Custom Password Studio with Live Interactive Sliders & Dials (Yellow ASCII Borders).
-    """
+    """Step 2: Custom Password Studio with Live Interactive Sliders & Dials."""
     custom_state = {
-        "strength_idx": 2,  # High
+        "strength_idx": 0,  # High
         "length": 16,
     }
-
     selected_row = [0]  # 0: Strength, 1: Length, 2: Generate, 3: Back
 
     def get_studio_formatted_text():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
-
-        inner_w = max(10, term_width - 2)
+        term_width, term_height = get_terminal_dimensions()
+        inner_w, pad_top, pad_bottom = compute_body_padding(term_width, term_height, 10)
         tokens = []
-
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
-        content_rows = 10  # studio card rows
-
-        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-        extra_rows = max(0, available_body_rows - content_rows)
-        pad_top = extra_rows // 2
-        pad_bottom = extra_rows - pad_top
-
-        # Top padding rows with yellow side borders
-        for _ in range(pad_top):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
+        append_blank_frame_rows(tokens, pad_top, inner_w)
 
         st_preset = STRENGTH_PRESETS[custom_state["strength_idx"]]
         cur_len = custom_state["length"]
@@ -121,7 +67,6 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
         pad_r = max(0, inner_w - pad_l - card_w)
         indent = " " * pad_l
 
-        # Card Header inside frame
         tokens.append(("class:border", "|"))
         tokens.append(("", indent + "┌── CUSTOM PASSWORD STUDIO ───────────────────────────────┐" + (" " * pad_r)))
         tokens.append(("class:border", "|\n"))
@@ -134,18 +79,12 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
         tokens.append(("", indent + "└─────────────────────────────────────────────────────────┘" + (" " * pad_r)))
         tokens.append(("class:border", "|\n"))
 
-        # Blank row
-        tokens.append(("class:border", "|"))
-        tokens.append(("", " " * inner_w))
-        tokens.append(("class:border", "|\n"))
+        append_blank_frame_rows(tokens, 1, inner_w)
 
-        # Row 0: Strength Selector
-        st_labels = []
-        for i, p in enumerate(STRENGTH_PRESETS):
-            if i == custom_state["strength_idx"]:
-                st_labels.append(f"[ ● {p['name']} ]")
-            else:
-                st_labels.append(f"[ {p['name']} ]")
+        st_labels = [
+            f"[ ● {p['name']} ]" if i == custom_state["strength_idx"] else f"[ {p['name']} ]"
+            for i, p in enumerate(STRENGTH_PRESETS)
+        ]
         st_dial = " ── ".join(st_labels)
 
         tokens.append(("class:border", "|"))
@@ -161,7 +100,6 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
         tokens.append(("", " " * pad_r))
         tokens.append(("class:border", "|\n"))
 
-        # Row 1: Length Slider
         slider_len = 20
         pct = (cur_len - 6) / (64 - 6)
         knob_pos = int(pct * (slider_len - 1))
@@ -180,40 +118,24 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
         tokens.append(("", " " * pad_r))
         tokens.append(("class:border", "|\n"))
 
-        # Row 2: Generate Action
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent))
-        if selected_row[0] == 2:
-            tokens.append(("class:cursor", " ▶ "))
-            tokens.append(("class:selected_title", "3. 🎲 Generate Password                "))
-            tokens.append(("class:selected_badge", "[ Press Enter to Roll ]"))
-        else:
-            tokens.append(("", "   "))
-            tokens.append(("class:unselected_title", "3. 🎲 Generate Password                "))
-            tokens.append(("class:unselected_badge", "[ Ready ]"))
-        tokens.append(("", " " * pad_r))
-        tokens.append(("class:border", "|\n"))
-
-        # Row 3: Back Action
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent))
-        if selected_row[0] == 3:
-            tokens.append(("class:cursor", " ▶ "))
-            tokens.append(("class:selected_title", "4. ↩  Back to Presets Menu             "))
-            tokens.append(("class:selected_badge", "[ Return ]"))
-        else:
-            tokens.append(("", "   "))
-            tokens.append(("class:unselected_title", "4. ↩  Back to Presets Menu             "))
-            tokens.append(("class:unselected_badge", "[ Return ]"))
-        tokens.append(("", " " * pad_r))
-        tokens.append(("class:border", "|\n"))
-
-        # Bottom padding rows with yellow side borders
-        for _ in range(pad_bottom):
+        for row_i, label_str, active_badge, idle_badge in (
+            (2, "3. 🎲 Generate Password                ", "[ Press Enter to Roll ]", "[ Ready ]"),
+            (3, "4. ↩  Back to Presets Menu             ", "[ Return ]", "[ Return ]"),
+        ):
             tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
+            tokens.append(("", indent))
+            if selected_row[0] == row_i:
+                tokens.append(("class:cursor", " ▶ "))
+                tokens.append(("class:selected_title", label_str))
+                tokens.append(("class:selected_badge", active_badge))
+            else:
+                tokens.append(("", "   "))
+                tokens.append(("class:unselected_title", label_str))
+                tokens.append(("class:unselected_badge", idle_badge))
+            tokens.append(("", " " * pad_r))
             tokens.append(("class:border", "|\n"))
 
+        append_blank_frame_rows(tokens, pad_bottom, inner_w)
         return tokens
 
     kb = KeyBindings()
@@ -253,10 +175,8 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
             event.app.exit(result="generate")
         elif selected_row[0] == 3:
             event.app.exit(result="back")
-        elif selected_row[0] == 0:
-            selected_row[0] = 1
-        elif selected_row[0] == 1:
-            selected_row[0] = 2
+        else:
+            selected_row[0] += 1
 
     @kb.add("1")
     def _jump_1(event):
@@ -280,18 +200,15 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
     def _quit(event):
         event.app.exit(result="back")
 
-    menu_control = FormattedTextControl(get_studio_formatted_text)
     app = create_passbox_app(
-        body_content=menu_control,
+        body_content=FormattedTextControl(get_studio_formatted_text),
         custom_key_bindings=kb,
         full_screen=True,
         status_left=" ● CUSTOM STUDIO ",
         hotkey_text=" [↑/↓] Row  •  [←/→] Adjust  •  [Enter] Roll Key  •  [q] Back ",
     )
 
-    action = app.run()
-
-    if action == "generate":
+    if app.run() == "generate":
         p = STRENGTH_PRESETS[custom_state["strength_idx"]]
         return {
             "length": custom_state["length"],
@@ -305,9 +222,7 @@ def custom_builder_studio_flow() -> Optional[Dict[str, Any]]:
 
 
 def generated_password_dashboard_flow(gen_params: Dict[str, Any]) -> None:
-    """
-    Step 3: Generated Password Dashboard & Action Menu with Yellow Classic ASCII Borders.
-    """
+    """Step 3: Generated Password Dashboard & Action Menu."""
     from passbox.ui.flows import _handle_add_new_credential_flow
 
     action_options = [
@@ -316,7 +231,6 @@ def generated_password_dashboard_flow(gen_params: Dict[str, Any]) -> None:
         ("💾 Save to Vault", "save"),
         ("↩  Back to Generator Menu", "back"),
     ]
-
     selected_idx = [0]
     last_flash_message = [""]
 
@@ -333,102 +247,59 @@ def generated_password_dashboard_flow(gen_params: Dict[str, Any]) -> None:
 
         while True:
             def get_result_formatted_text():
-                try:
-                    term_width = get_app().output.get_size().columns
-                    term_height = get_app().output.get_size().rows
-                except Exception:
-                    size = shutil.get_terminal_size(fallback=(80, 24))
-                    term_width, term_height = size.columns, size.lines
-
-                inner_w = max(10, term_width - 2)
+                term_width, term_height = get_terminal_dimensions()
+                inner_w, pad_top, pad_bottom = compute_body_padding(term_width, term_height, 12)
                 tokens = []
-
-                header_rows = 10 if term_width >= 72 else 5
-                footer_rows = 3
-                content_rows = 12
-
-                available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-                extra_rows = max(0, available_body_rows - content_rows)
-                pad_top = extra_rows // 2
-                pad_bottom = extra_rows - pad_top
-
-                # Top padding rows with yellow side borders
-                for _ in range(pad_top):
-                    tokens.append(("class:border", "|"))
-                    tokens.append(("", " " * inner_w))
-                    tokens.append(("class:border", "|\n"))
+                append_blank_frame_rows(tokens, pad_top, inner_w)
 
                 box_width = min(inner_w - 4, max(42, len(password) + 16))
                 pad_left = max(0, (inner_w - box_width) // 2)
                 pad_right = max(0, inner_w - pad_left - box_width)
                 indent = " " * pad_left
 
-                # Top border of password box
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent + "┌" + "─" * (box_width - 2) + "┐" + (" " * pad_right)))
-                tokens.append(("class:border", "|\n"))
+                for line_str in (
+                    "┌" + "─" * (box_width - 2) + "┐",
+                    "│" + "GENERATED PASSWORD".center(box_width - 2) + "│",
+                    "│" + " " * (box_width - 2) + "│",
+                ):
+                    tokens.append(("class:border", "|"))
+                    tokens.append(("", indent + line_str + (" " * pad_right)))
+                    tokens.append(("class:border", "|\n"))
 
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent + "│" + "GENERATED PASSWORD".center(box_width - 2) + "│" + (" " * pad_right)))
-                tokens.append(("class:border", "|\n"))
-
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent + "│" + " " * (box_width - 2) + "│" + (" " * pad_right)))
-                tokens.append(("class:border", "|\n"))
-
-                # Glowing Password in center
-                pwd_centered = password.center(box_width - 2)
                 tokens.append(("class:border", "|"))
                 tokens.append(("", indent + "│"))
-                tokens.append(("class:header", pwd_centered))
+                tokens.append(("class:header", password.center(box_width - 2)))
                 tokens.append(("", "│" + (" " * pad_right)))
                 tokens.append(("class:border", "|\n"))
 
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent + "│" + " " * (box_width - 2) + "│" + (" " * pad_right)))
-                tokens.append(("class:border", "|\n"))
+                for line_str in (
+                    "│" + " " * (box_width - 2) + "│",
+                    "└" + "─" * (box_width - 2) + "┘",
+                ):
+                    tokens.append(("class:border", "|"))
+                    tokens.append(("", indent + line_str + (" " * pad_right)))
+                    tokens.append(("class:border", "|\n"))
 
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent + "└" + "─" * (box_width - 2) + "┘" + (" " * pad_right)))
-                tokens.append(("class:border", "|\n"))
-
-                # Strength & Entropy line
                 score = strength_info.get("score", 0)
                 rating = strength_info.get("rating", "STRONG")
                 bar_len = 16
                 filled = int((score / 100) * bar_len)
                 meter = "█" * filled + "░" * (bar_len - filled)
+                append_centered_notice(
+                    tokens, f"Strength: [{meter}] {score}/100 · {rating}", inner_w
+                )
 
-                info_line = f"Strength: [{meter}] {score}/100 · {rating}"
-                info_pad = max(0, (inner_w - len(info_line)) // 2)
-                info_rem = max(0, inner_w - info_pad - len(info_line))
-                tokens.append(("class:border", "|"))
-                tokens.append(("", (" " * info_pad)))
-                tokens.append(("class:selected_badge", info_line))
-                tokens.append(("", (" " * info_rem)))
-                tokens.append(("class:border", "|\n"))
+                flash = last_flash_message[0]
+                last_flash_message[0] = ""
+                append_centered_notice(tokens, flash, inner_w)
 
-                # Flash message if any
-                tokens.append(("class:border", "|"))
-                if last_flash_message[0]:
-                    flash_pad = max(0, (inner_w - len(last_flash_message[0])) // 2)
-                    flash_rem = max(0, inner_w - flash_pad - len(last_flash_message[0]))
-                    tokens.append(("", (" " * flash_pad)))
-                    tokens.append(("class:selected_badge", f"{last_flash_message[0]}"))
-                    tokens.append(("", (" " * flash_rem)))
-                    last_flash_message[0] = ""
-                else:
-                    tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-                # Action Items
                 act_w = min(inner_w - 4, 46)
                 act_l = max(0, (inner_w - act_w) // 2)
                 act_r = max(0, inner_w - act_l - act_w)
                 act_indent = " " * act_l
 
                 for idx, (label, _) in enumerate(action_options):
-                    is_sel = (idx == selected_idx[0])
+                    is_sel = idx == selected_idx[0]
                     tokens.append(("class:border", "|"))
                     tokens.append(("", act_indent))
                     if is_sel:
@@ -440,12 +311,7 @@ def generated_password_dashboard_flow(gen_params: Dict[str, Any]) -> None:
                     tokens.append(("", " " * act_r))
                     tokens.append(("class:border", "|\n"))
 
-                # Bottom padding rows with yellow side borders
-                for _ in range(pad_bottom):
-                    tokens.append(("class:border", "|"))
-                    tokens.append(("", " " * inner_w))
-                    tokens.append(("class:border", "|\n"))
-
+                append_blank_frame_rows(tokens, pad_bottom, inner_w)
                 return tokens
 
             kb = KeyBindings()
@@ -482,9 +348,8 @@ def generated_password_dashboard_flow(gen_params: Dict[str, Any]) -> None:
             def _quit(event):
                 event.app.exit(result="back")
 
-            menu_control = FormattedTextControl(get_result_formatted_text)
             app = create_passbox_app(
-                body_content=menu_control,
+                body_content=FormattedTextControl(get_result_formatted_text),
                 custom_key_bindings=kb,
                 full_screen=True,
                 status_left=" ● KEY GENERATED ",
@@ -492,32 +357,32 @@ def generated_password_dashboard_flow(gen_params: Dict[str, Any]) -> None:
             )
 
             action = app.run()
-
             if action is None or action == "back":
                 return
-
             if action == "copy":
                 _, msg = copy_to_clipboard(password)
                 last_flash_message[0] = f"✓ {msg}"
                 continue
-
-            elif action == "regenerate":
+            if action == "regenerate":
                 break
-
-            elif action == "save":
+            if action == "save":
                 _handle_add_new_credential_flow(carried_password=password)
                 return
 
 
 def start_generator_journey_flow() -> None:
-    """
-    Main entry point for the 3-step Password Generator journey.
-    """
+    """Main entry point for the 3-step Password Generator journey."""
     from passbox.ui.flows import set_session_category
+
+    preset_map = {
+        "social": ("🌐 Social Media", "Social Media", STANDARD_SYMBOLS),
+        "banking": ("🏦 Banking & Financial", "Banking & Financial", BANK_SAFE_SYMBOLS),
+        "work": ("📧 Work & Email", "Work & Email", SYMBOL_CHARS),
+        "device": ("💻 Device", "Device", None),
+    }
 
     while True:
         preset_choice = select_preset_menu()
-
         if preset_choice is None or preset_choice == "back":
             return
 
@@ -528,84 +393,27 @@ def start_generator_journey_flow() -> None:
         elif preset_choice == "pin":
             set_session_category("ATM / UPI PIN")
             pin_len = interactive_pin_slider(default_len=4)
-            gen_params = {
-                "length": pin_len,
-                "include_lowercase": False,
-                "include_uppercase": False,
-                "include_numbers": True,
-                "include_symbols": False,
-                "symbols_set": None,
-            }
-            generated_password_dashboard_flow(gen_params)
-        elif preset_choice in ["social", "banking", "work", "device"]:
-            preset_map = {
-                "social": ("🌐 Social Media", "Social Media", STANDARD_SYMBOLS),
-                "banking": ("🏦 Banking & Financial", "Banking & Financial", BANK_SAFE_SYMBOLS),
-                "work": ("📧 Work & Email", "Work & Email", SYMBOL_CHARS),
-                "device": ("💻 Device", "Device", None),
-            }
-            _, cat_name, sym_set = preset_map[preset_choice]
+            generated_password_dashboard_flow(
+                {
+                    "length": pin_len,
+                    "include_lowercase": False,
+                    "include_uppercase": False,
+                    "include_numbers": True,
+                    "include_symbols": False,
+                    "symbols_set": None,
+                }
+            )
+        elif preset_choice in preset_map:
+            preset_key, cat_name, sym_set = preset_map[preset_choice]
             set_session_category(cat_name)
-            target_preset = PRESETS[preset_map[preset_choice][0]]
-            gen_params = {
-                "length": int(target_preset["length"]),
-                "include_lowercase": bool(target_preset["include_lowercase"]),
-                "include_uppercase": bool(target_preset["include_uppercase"]),
-                "include_numbers": bool(target_preset["include_numbers"]),
-                "include_symbols": bool(target_preset["include_symbols"]),
-                "symbols_set": sym_set,
-            }
-            generated_password_dashboard_flow(gen_params)
-
-
-def generate_single_password_interactive() -> str:
-    """
-    Prompt user to select a preset or custom build via full-screen UI and return generated password.
-    """
-    from passbox.ui.flows import set_session_category
-
-    preset_choice = select_preset_menu()
-    if preset_choice is None or preset_choice == "back":
-        return "NONE"
-
-    if preset_choice == "custom":
-        gen_params = custom_builder_studio_flow()
-        if gen_params is None:
-            return "NONE"
-        return generate_password(
-            length=int(gen_params["length"]),
-            include_lowercase=bool(gen_params["include_lowercase"]),
-            include_uppercase=bool(gen_params["include_uppercase"]),
-            include_numbers=bool(gen_params["include_numbers"]),
-            include_symbols=bool(gen_params["include_symbols"]),
-            symbols_set=None,
-        )
-    elif preset_choice == "pin":
-        set_session_category("ATM / UPI PIN")
-        pin_len = interactive_pin_slider(default_len=4)
-        return generate_password(
-            length=pin_len,
-            include_lowercase=False,
-            include_uppercase=False,
-            include_numbers=True,
-            include_symbols=False,
-        )
-    elif preset_choice in ["social", "banking", "work", "device"]:
-        preset_map = {
-            "social": ("🌐 Social Media", "Social Media", STANDARD_SYMBOLS),
-            "banking": ("🏦 Banking & Financial", "Banking & Financial", BANK_SAFE_SYMBOLS),
-            "work": ("📧 Work & Email", "Work & Email", SYMBOL_CHARS),
-            "device": ("💻 Device", "Device", None),
-        }
-        _, cat_name, sym_set = preset_map[preset_choice]
-        set_session_category(cat_name)
-        target_preset = PRESETS[preset_map[preset_choice][0]]
-        return generate_password(
-            length=int(target_preset["length"]),
-            include_lowercase=bool(target_preset["include_lowercase"]),
-            include_uppercase=bool(target_preset["include_uppercase"]),
-            include_numbers=bool(target_preset["include_numbers"]),
-            include_symbols=bool(target_preset["include_symbols"]),
-            symbols_set=sym_set,
-        )
-    return "NONE"
+            target_preset = PRESETS[preset_key]
+            generated_password_dashboard_flow(
+                {
+                    "length": int(target_preset["length"]),
+                    "include_lowercase": bool(target_preset["include_lowercase"]),
+                    "include_uppercase": bool(target_preset["include_uppercase"]),
+                    "include_numbers": bool(target_preset["include_numbers"]),
+                    "include_symbols": bool(target_preset["include_symbols"]),
+                    "symbols_set": sym_set,
+                }
+            )

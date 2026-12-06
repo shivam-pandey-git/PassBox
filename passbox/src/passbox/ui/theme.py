@@ -21,9 +21,12 @@ from rich.theme import Theme
 console = Console()
 
 # ANSI escape codes for styling
-# TrueColor RGB for Grey (Top Half) and Dark Yellow (Bottom Half)
-GREY = "\033[38;2;128;128;128m"
-DARK_YELLOW = "\033[38;2;180;140;0m"
+# TrueColor RGB for Slate (Top Half) and Cobalt Blue (Bottom Half)
+BANNER_TOP_COLOR = "\033[38;2;71;85;105m"
+BANNER_BOTTOM_COLOR = "\033[38;2;37;99;235m"
+BANNER_SUBTITLE_COLOR = "\033[38;2;100;116;139m"
+GREY = BANNER_TOP_COLOR
+DARK_YELLOW = BANNER_BOTTOM_COLOR
 BOLD = "\033[1m"
 RESET = "\033[0m"
 
@@ -146,7 +149,7 @@ def get_header_ansi(
     # RESPONSIVE FALLBACK: Compact 2-line block logo if viewport is narrow
     if term_width < 72:
         for idx, line in enumerate(MICRO_BLOCK_LOGO):
-            color = GREY if idx == 0 else DARK_YELLOW
+            color = BANNER_TOP_COLOR if idx == 0 else BANNER_BOTTOM_COLOR
             pad_left = max(0, (term_width - len(line)) // 2)
             pad_str = " " * pad_left
             lines.append(f"{pad_str}{BOLD}{color}{line}{RESET}")
@@ -173,7 +176,7 @@ def get_header_ansi(
         pad_str = " " * left_padding
 
         for line_idx, row_start in enumerate(range(0, dot_height, 4)):
-            color = GREY if line_idx < split_line_idx else DARK_YELLOW
+            color = BANNER_TOP_COLOR if line_idx < split_line_idx else BANNER_BOTTOM_COLOR
             rendered_chars = []
 
             for char in text:
@@ -204,7 +207,7 @@ def get_header_ansi(
     # Subtitle: Centered across all viewports
     sub_padding = max(0, (term_width - len(SUBTITLE_TEXT)) // 2)
     sub_pad_str = " " * sub_padding
-    lines.append(f"{sub_pad_str}\033[38;2;160;160;160m{SUBTITLE_TEXT}{RESET}")
+    lines.append(f"{sub_pad_str}{BANNER_SUBTITLE_COLOR}{SUBTITLE_TEXT}{RESET}")
 
     return "\n" + "\n".join(lines) + "\n"
 

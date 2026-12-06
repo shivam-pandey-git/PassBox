@@ -5,6 +5,7 @@ Evaluates password strength based on length, character diversity, and simple
 pattern penalties using straightforward if/else logic.
 """
 
+import math
 import string
 from typing import List, Dict, Any
 
@@ -12,6 +13,8 @@ from typing import List, Dict, Any
 COMMON_WEAK_PATTERNS = [
     "1234", "abcd", "qwerty", "password", "admin", "letmein", "master", "1111", "welcome"
 ]
+
+SYMBOL_CHARSET = string.punctuation + "!@#$%^&*()_+-=[]{}|;:,.<>?"
 
 
 def evaluate_password_strength(password: str) -> Dict[str, Any]:
@@ -25,18 +28,24 @@ def evaluate_password_strength(password: str) -> Dict[str, Any]:
         dict: Evaluation dictionary containing:
             - 'score' (int): Calculated strength score (0 to 100).
             - 'rating' (str): Rating text ('WEAK', 'MEDIUM', 'STRONG', 'VERY STRONG').
+            - 'entropy' (float): Estimated bit entropy based on active character pools.
             - 'suggestions' (list of str): Actionable advice to improve strength.
-            - 'details' (dict): Breakdown of checks (length, has_lower, has_upper, has_number, has_symbol).
+            - 'details' (dict): Breakdown of checks and character counts.
     """
     score = 0
     suggestions: List[str] = []
 
     # 1. Analyze password composition using simple python checks
     password_len = len(password)
-    has_lowercase = any(char in string.ascii_lowercase for char in password)
-    has_uppercase = any(char in string.ascii_uppercase for char in password)
-    has_numbers = any(char in string.digits for char in password)
-    has_symbols = any(char in string.punctuation or char in "!@#$%^&*()_+-=[]{}|;:,.<>?" for char in password)
+    lowercase_count = sum(1 for char in password if char in string.ascii_lowercase)
+    uppercase_count = sum(1 for char in password if char in string.ascii_uppercase)
+    numbers_count = sum(1 for char in password if char in string.digits)
+    symbols_count = sum(1 for char in password if char in SYMBOL_CHARSET)
+
+    has_lowercase = lowercase_count > 0
+    has_uppercase = uppercase_count > 0
+    has_numbers = numbers_count > 0
+    has_symbols = symbols_count > 0
 
     # 2. Length scoring (Max 35 points)
     if password_len < 8:
@@ -103,6 +112,20 @@ def evaluate_password_strength(password: str) -> Dict[str, Any]:
     else:
         rating = "VERY STRONG"
 
+    # Estimate bit entropy from effective character pool size
+    pool_size = 0
+    if has_lowercase:
+        pool_size += len(string.ascii_lowercase)
+    if has_uppercase:
+        pool_size += len(string.ascii_uppercase)
+    if has_numbers:
+        pool_size += len(string.digits)
+    if has_symbols:
+        pool_size += len(set(SYMBOL_CHARSET))
+    if pool_size == 0 and password_len > 0:
+        pool_size = max(1, len(set(password)))
+    entropy = round(password_len * math.log2(pool_size), 1) if (password_len > 0 and pool_size > 1) else 0.0
+
     # Detail breakdown
     details = {
         "length": password_len,
@@ -110,11 +133,16 @@ def evaluate_password_strength(password: str) -> Dict[str, Any]:
         "has_uppercase": has_uppercase,
         "has_numbers": has_numbers,
         "has_symbols": has_symbols,
+        "lowercase": lowercase_count,
+        "uppercase": uppercase_count,
+        "numbers": numbers_count,
+        "symbols": symbols_count,
     }
 
     return {
         "score": final_score,
         "rating": rating,
+        "entropy": entropy,
         "suggestions": suggestions,
         "details": details,
     }

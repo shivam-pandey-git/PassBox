@@ -5,12 +5,14 @@ Consolidates terminal presentation modules:
   - `passbox.ui.theme`: Aesthetics, color tokens, icons, and Rich console instance.
   - `passbox.ui.formatters`: Output cards, Rich tables, banners, and visual formatters.
   - `passbox.ui.widgets`: Interactive input widgets and sliders.
+  - `passbox.ui.components`: Shared framed layout, card chrome, and credential form helpers.
   - `passbox.ui.flows`: Interactive prompt screens, dialogs, and menu workflows.
 """
 
 from passbox.ui import theme
 from passbox.ui import formatters
 from passbox.ui import widgets
+from passbox.ui import components
 from passbox.ui import flows
 from passbox.ui import app
 from passbox.ui.app import (
@@ -45,6 +47,7 @@ __all__ = [
     "theme",
     "formatters",
     "widgets",
+    "components",
     "flows",
     "app",
     "create_passbox_app",

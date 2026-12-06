@@ -7,42 +7,57 @@ Runs a Single Long-Lived prompt_toolkit Application session with Zero-Flicker St
   - Zone C: Pinned Persistent Footer Box (+------------------+) [PERSISTENT & CONTEXTUAL]
 """
 
-import shutil
-from typing import Optional, Any, List, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import get_app
-from prompt_toolkit.layout import Layout, HSplit, Window
-from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import HSplit, Layout, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 
-from passbox.ui.theme import BITROSTER, MICRO_BLOCK_LOGO, SUBTITLE_TEXT
+from passbox import excel_storage
+from passbox.clipboard import copy_to_clipboard
 from passbox.generator import (
-    generate_password,
+    BANK_SAFE_SYMBOLS,
     PRESETS,
     STANDARD_SYMBOLS,
-    BANK_SAFE_SYMBOLS,
     SYMBOL_CHARS,
+    generate_password,
 )
 from passbox.strength import evaluate_password_strength
-from passbox.clipboard import copy_to_clipboard
-from passbox import excel_storage
+from passbox.ui.components import (
+    append_blank_frame_rows,
+    append_card_chrome,
+    append_card_row,
+    append_centered_notice,
+    card_chrome_lines,
+    compute_body_padding,
+    compute_card_geometry,
+    get_terminal_dimensions,
+    make_box_row,
+    truncate_cwidth,
+)
+from passbox.ui.theme import BITROSTER, MICRO_BLOCK_LOGO, SUBTITLE_TEXT
 
 APP_STYLE = Style.from_dict({
-    "border": "#ffff00 bold",
-    "header": "#00ffff bold",
-    "logo_top": "#888888 bold",
-    "logo_bottom": "#ffd700 bold",
-    "subtitle": "#a0a0a0",
-    "cursor": "#00ffff bold",
-    "icon": "#ffffff",
-    "selected_title": "#ffffff bold",
-    "selected_badge": "#ffd700 bold",
-    "unselected_title": "#888888",
-    "unselected_badge": "#555555",
-    "status_left": "#55ff55 bold",
-    "status_right": "#ffffff",
-    "hotkey": "#ffff00 bold",
+    "": "bg:#f4f6fb #1f2937",
+    "border": "bg:#f4f6fb #2563eb bold",
+    "header": "bg:#f4f6fb #0f766e bold",
+    "logo_top": "bg:#f4f6fb #475569 bold",
+    "logo_bottom": "bg:#f4f6fb #2563eb bold",
+    "subtitle": "bg:#f4f6fb #64748b",
+    "cursor": "bg:#f4f6fb #2563eb bold",
+    "icon": "bg:#f4f6fb #1e293b",
+    "selected_bar": "bg:#bfdbfe fg:#0f172a bold",
+    "selected_bar_badge": "bg:#bfdbfe fg:#1d4ed8 bold",
+    "selected_title": "bg:#f4f6fb #0f172a bold",
+    "selected_badge": "bg:#f4f6fb #0369a1 bold",
+    "unselected_title": "bg:#f4f6fb #334155",
+    "unselected_badge": "bg:#f4f6fb #64748b",
+    "status_left": "bg:#f4f6fb #15803d bold",
+    "status_right": "bg:#f4f6fb #334155",
+    "hotkey": "bg:#f4f6fb #2563eb bold",
 })
 
 MAIN_MENU_ITEMS: List[dict] = [
@@ -87,28 +102,42 @@ EXPORT_MENU_ITEMS: List[dict] = [
 ]
 
 STRENGTH_PRESETS = [
-    {"name": "Low", "desc": "Letters only (a-z, A-Z)", "include_lowercase": True, "include_uppercase": True, "include_numbers": False, "include_symbols": False},
-    {"name": "Medium", "desc": "Letters + Numbers (a-z, A-Z, 0-9)", "include_lowercase": True, "include_uppercase": True, "include_numbers": True, "include_symbols": False},
     {"name": "High", "desc": "Letters + Numbers + Symbols (All Sets)", "include_lowercase": True, "include_uppercase": True, "include_numbers": True, "include_symbols": True},
+    {"name": "Medium", "desc": "Letters + Numbers (a-z, A-Z, 0-9)", "include_lowercase": True, "include_uppercase": True, "include_numbers": True, "include_symbols": False},
+    {"name": "Low", "desc": "Letters only (a-z, A-Z)", "include_lowercase": True, "include_uppercase": True, "include_numbers": False, "include_symbols": False},
 ]
 
 RESULT_ACTION_ITEMS = [
-    {"key": "copy", "icon": "📋", "title": "Copy to Clipboard"},
-    {"key": "regenerate", "icon": "🔄", "title": "Generate Again"},
-    {"key": "save", "icon": "💾", "title": "Save to Vault"},
-    {"key": "back", "icon": "↩", "title": "Back to Generator"},
+    {"key": "copy", "icon": "📋", "title": "Copy to Clipboard", "badge": "Instant Copy"},
+    {"key": "regenerate", "icon": "🔄", "title": "Generate Again", "badge": "Re-Roll"},
+    {"key": "save", "icon": "💾", "title": "Save to Vault", "badge": "Save Entry"},
+    {"key": "back", "icon": "↩", "title": "Back to Generator", "badge": "Return"},
 ]
 
-CHECKER_ACTION_ITEMS = [
-    {"key": "test_again", "num": "1", "icon": "🔄", "title": "Test Another Password", "badge": "Evaluate"},
-    {"key": "copy", "num": "2", "icon": "📋", "title": "Copy Evaluated Password", "badge": "Clipboard"},
-    {"key": "save", "num": "3", "icon": "💾", "title": "Save to Vault", "badge": "New Entry"},
-    {"key": "back", "num": "4", "icon": "↩", "title": "Back to Main Menu", "badge": "Main Hub"},
-]
+LIST_VIEW_CONFIG: Dict[str, Tuple[Optional[List[dict]], str]] = {
+    "main": (MAIN_MENU_ITEMS, "MAIN DASHBOARD"),
+    "presets": (PRESET_MENU_ITEMS, "PASSWORD PRESETS & PROFILES"),
+    "vault": (VAULT_MENU_ITEMS, "PASSBOX VAULT MANAGER"),
+    "settings": (SETTINGS_MENU_ITEMS, "SYSTEM SETTINGS & SECURITY"),
+    "export": (EXPORT_MENU_ITEMS, "EXPORT VAULT BACKUP"),
+    "category": (None, "FILTER VAULT BY CATEGORY"),
+}
+
+FOOTER_CONTEXT: Dict[str, Tuple[str, str]] = {
+    "main": (" ● VAULT UNLOCKED (0600) ", " [↑/↓] Navigate  •  [Enter] Select  •  [1-5] Jump  •  [q] Exit "),
+    "presets": (" ● PRESETS MENU ", " [↑/↓] Navigate  •  [Enter] Select  •  [1-7] Jump  •  [q] Back "),
+    "custom_studio": (" ● CUSTOM STUDIO ", " [↑/↓] Row  •  [←/→] Adjust  •  [Enter] Roll Key  •  [q] Back "),
+    "result": (" ● KEY GENERATED ", " [Space] Roll  •  [C] Copy  •  [S] Save  •  [q] Back "),
+    "vault": (" ● VAULT MANAGER ", " [↑/↓] Navigate  •  [Enter] Select  •  [1-7] Jump  •  [q] Back "),
+    "category": (" ● CATEGORY FILTER ", " [↑/↓] Navigate  •  [Enter] View  •  [q] Back "),
+    "export": (" ● EXPORT VAULT ", " [↑/↓] Select Format  •  [Enter] Export  •  [q] Back "),
+    "settings": (" ● SETTINGS & SECURITY ", " [↑/↓] Navigate  •  [Enter] Select  •  [1-4] Jump  •  [q] Back "),
+}
 
 
 class PassBoxState:
     """Global interactive UI state machine."""
+
     def __init__(self):
         self.view_stack: List[str] = ["main"]
         self.selected: Dict[str, int] = {
@@ -122,7 +151,7 @@ class PassBoxState:
             "custom_row": 0,
             "checker": 0,
         }
-        self.custom_strength_idx: int = 2  # High
+        self.custom_strength_idx: int = 0  # High
         self.custom_length: int = 16
         self.last_gen_params: Dict[str, Any] = {}
         self.generated_password: str = ""
@@ -132,7 +161,6 @@ class PassBoxState:
         self.flash_message: str = ""
         self.active_category_items: List[dict] = []
         self.exit_action: Optional[Tuple[str, Any]] = None
-
 
     @property
     def current_view(self) -> str:
@@ -149,17 +177,16 @@ class PassBoxState:
         return None
 
 
-from prompt_toolkit.utils import get_cwidth
+def _get_list_items(state: PassBoxState, view: str) -> List[dict]:
+    items, _ = LIST_VIEW_CONFIG[view]
+    return state.active_category_items if items is None else items
 
 
 def create_framed_header_window():
-    """Zone A: Responsive Header Box with Yellow Classic ASCII Borders."""
-    def _render_header():
-        try:
-            term_width = get_app().output.get_size().columns
-        except Exception:
-            term_width = shutil.get_terminal_size(fallback=(80, 24)).columns
+    """Zone A: Responsive Header Box with PassBox ASCII/Braille Borders."""
 
+    def _render_header():
+        term_width, _ = get_terminal_dimensions(get_app)
         inner_w = max(10, term_width - 2)
         border_top = "+" + ("-" * inner_w) + "+\n"
         border_div = "+" + ("-" * inner_w) + "+"
@@ -185,11 +212,6 @@ def create_framed_header_window():
             braille_weights = [
                 [0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]
             ]
-            num_chars = sum(1 for c in text if c in BITROSTER)
-            cells_per_char = char_width // 2
-            visual_len = (num_chars * cells_per_char) + (max(0, num_chars - 1) * spacing)
-            pad_l = max(0, (inner_w - visual_len) // 2)
-            pad_r = max(0, inner_w - pad_l - visual_len)
 
             for line_idx, row_start in enumerate(range(0, dot_height, 4)):
                 rendered_chars = []
@@ -220,7 +242,6 @@ def create_framed_header_window():
                 tokens.append(("", " " * pad_r_line))
                 tokens.append(("class:border", "|\n"))
 
-        # Subtitle Row
         sub_cw = get_cwidth(SUBTITLE_TEXT)
         sub_l = max(0, (inner_w - sub_cw) // 2)
         sub_r = max(0, inner_w - sub_l - sub_cw)
@@ -236,49 +257,27 @@ def create_framed_header_window():
     return Window(content=FormattedTextControl(_render_header), dont_extend_height=True)
 
 
-def create_framed_footer_window(state: PassBoxState):
+def create_framed_footer_window(
+    state: PassBoxState,
+    status_left: Optional[str] = None,
+    hotkey_text: Optional[str] = None,
+):
     """Zone C: Pinned Persistent Footer Box with Contextual Status."""
-    def _render_footer():
-        try:
-            term_width = get_app().output.get_size().columns
-        except Exception:
-            term_width = shutil.get_terminal_size(fallback=(80, 24)).columns
 
+    def _render_footer():
+        term_width, _ = get_terminal_dimensions(get_app)
         inner_w = max(10, term_width - 2)
         border_top = "+" + ("-" * inner_w) + "+\n"
         border_bot = "+" + ("-" * inner_w) + "+"
 
-        view = state.current_view
-        if view == "main":
-            s_left = " ● VAULT UNLOCKED (0600) "
-            s_right = " [↑/↓] Navigate  •  [Enter] Select  •  [1-5] Jump  •  [q] Exit "
-        elif view == "presets":
-            s_left = " ● PRESETS MENU "
-            s_right = " [↑/↓] Navigate  •  [Enter] Select  •  [1-7] Jump  •  [q] Back "
-        elif view == "custom_studio":
-            s_left = " ● CUSTOM STUDIO "
-            s_right = " [↑/↓] Row  •  [←/→] Adjust  •  [Enter] Roll Key  •  [q] Back "
-        elif view == "result":
-            s_left = " ● KEY GENERATED "
-            s_right = " [Space] Roll  •  [C] Copy  •  [S] Save  •  [q] Back "
-        elif view == "vault":
-            s_left = " ● VAULT MANAGER "
-            s_right = " [↑/↓] Navigate  •  [Enter] Select  •  [1-7] Jump  •  [q] Back "
-        elif view == "category":
-            s_left = " ● CATEGORY FILTER "
-            s_right = " [↑/↓] Navigate  •  [Enter] View  •  [q] Back "
-        elif view == "export":
-            s_left = " ● EXPORT VAULT "
-            s_right = " [↑/↓] Select Format  •  [Enter] Export  •  [q] Back "
-        elif view == "settings":
-            s_left = " ● SETTINGS & SECURITY "
-            s_right = " [↑/↓] Navigate  •  [Enter] Select  •  [1-4] Jump  •  [q] Back "
-        else:
-            s_left = " ● PASSBOX "
-            s_right = " [↑/↓] Navigate  •  [Enter] Select  •  [q] Back "
+        default_left, default_right = FOOTER_CONTEXT.get(
+            state.current_view,
+            (" ● PASSBOX ", " [↑/↓] Navigate  •  [Enter] Select  •  [q] Back "),
+        )
+        s_left = status_left if status_left is not None else default_left
+        s_right = hotkey_text if hotkey_text is not None else default_right
 
         tokens = [("class:border", border_top)]
-
         s_left_cw = get_cwidth(s_left)
         s_right_cw = get_cwidth(s_right)
 
@@ -290,11 +289,16 @@ def create_framed_footer_window(state: PassBoxState):
             tokens.append(("class:status_right", s_right))
             tokens.append(("class:border", "|\n"))
         else:
-            pad = max(0, (inner_w - s_right_cw) // 2)
-            rem = max(0, inner_w - pad - s_right_cw)
+            disp_right = s_right
+            if s_right_cw > inner_w:
+                while disp_right and get_cwidth(disp_right) > inner_w:
+                    disp_right = disp_right[:-1]
+            disp_cw = get_cwidth(disp_right)
+            pad = max(0, (inner_w - disp_cw) // 2)
+            rem = max(0, inner_w - pad - disp_cw)
             tokens.append(("class:border", "|"))
             tokens.append(("", " " * pad))
-            tokens.append(("class:status_right", s_right))
+            tokens.append(("class:status_right", disp_right))
             tokens.append(("", " " * rem))
             tokens.append(("class:border", "|\n"))
 
@@ -304,454 +308,260 @@ def create_framed_footer_window(state: PassBoxState):
     return Window(content=FormattedTextControl(_render_footer), dont_extend_height=True)
 
 
-def render_list_items(items: List[dict], selected_idx: int, inner_w: int, term_width: int) -> List[Tuple[str, str]]:
-    """Helper to render floating card list rows with pixel-perfect get_cwidth right border."""
-    tokens = []
-    card_w = min(inner_w - 4, 60 if term_width >= 72 else 36)
-    menu_l = max(0, (inner_w - card_w) // 2)
+def render_list_items(
+    items: List[dict],
+    selected_idx: int,
+    inner_w: int,
+    term_width: int,
+    menu_title: str = "MENU",
+) -> List[Tuple[str, str]]:
+    """Render floating card list rows within a unified framed container."""
+    tokens: List[Tuple[str, str]] = []
+    card_w, pad_l, indent, box_inner_w = compute_card_geometry(
+        inner_w, max_w=108, ratio=0.84
+    )
+    top_bar, _, bot_bar, empty_row = card_chrome_lines(menu_title, box_inner_w)
+
+    append_card_chrome(tokens, top_bar, inner_w, pad_l, indent)
+    append_card_chrome(tokens, empty_row, inner_w, pad_l, indent)
 
     for idx, item in enumerate(items):
-        is_sel = (idx == selected_idx)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", " " * menu_l))
-
-        cursor = "  ▶  " if is_sel else "     "
-        icon_str = f"{item.get('icon', '•')}  "
-        title_str = item.get("title", "")
+        is_sel = idx == selected_idx
+        cursor = " ▶ " if is_sel else "   "
+        icon_str = f"{item.get('icon', '•')} "
         badge_val = item.get("badge", "")
+        badge_str = f"[{badge_val}]" if badge_val else ""
+        append_card_row(
+            tokens,
+            f"{cursor}{idx + 1}. {icon_str}{item.get('title', '')}",
+            badge_str,
+            card_w,
+            box_inner_w,
+            inner_w,
+            pad_l,
+            indent,
+            "class:selected_bar" if is_sel else "class:unselected_title",
+        )
 
-        if term_width >= 72:
-            title_field = f"{title_str:<26}"
-            badge_field = f" [{badge_val}]" if badge_val else ""
-            
-            # Measure exact visible width
-            row_visible = cursor + icon_str + title_field + badge_field
-            row_cw = get_cwidth(row_visible)
-            row_r = max(0, inner_w - menu_l - row_cw)
-
-            if is_sel:
-                tokens.append(("class:cursor", cursor))
-                tokens.append(("class:icon", icon_str))
-                tokens.append(("class:selected_title", title_field))
-                if badge_field:
-                    tokens.append(("class:selected_badge", badge_field))
-            else:
-                tokens.append(("", cursor))
-                tokens.append(("class:icon", icon_str))
-                tokens.append(("class:unselected_title", title_field))
-                if badge_field:
-                    tokens.append(("class:unselected_badge", badge_field))
-            tokens.append(("", " " * row_r))
-        else:
-            title_field = f"{title_str[:22]:<22}"
-            row_visible = cursor + icon_str + title_field
-            row_cw = get_cwidth(row_visible)
-            row_r = max(0, inner_w - menu_l - row_cw)
-
-            if is_sel:
-                tokens.append(("class:cursor", cursor))
-                tokens.append(("class:icon", icon_str))
-                tokens.append(("class:selected_title", title_field))
-            else:
-                tokens.append(("", cursor))
-                tokens.append(("class:icon", icon_str))
-                tokens.append(("class:unselected_title", title_field))
-            tokens.append(("", " " * row_r))
-
-        tokens.append(("class:border", "|\n"))
-
-        # Spacer row between items
-        tokens.append(("class:border", "|"))
-        tokens.append(("", " " * inner_w))
-        tokens.append(("class:border", "|\n"))
-
+    append_card_chrome(tokens, empty_row, inner_w, pad_l, indent)
+    append_card_chrome(tokens, bot_bar, inner_w, pad_l, indent)
     return tokens
-
 
 
 def create_body_window(state: PassBoxState):
     """Zone B: Dynamic State-Driven Interactive Main Body (Zero-Flicker)."""
+
     def _render_body():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
-
-        inner_w = max(10, term_width - 2)
+        term_width, term_height = get_terminal_dimensions(get_app)
         view = state.current_view
-        tokens = []
+        tokens: List[Tuple[str, str]] = []
 
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
+        if view in LIST_VIEW_CONFIG:
+            items = _get_list_items(state, view)
+            _, menu_title = LIST_VIEW_CONFIG[view]
+            sel = state.selected[view]
+            inner_w, pad_top, pad_bot = compute_body_padding(
+                term_width, term_height, len(items) + 4
+            )
+            append_blank_frame_rows(tokens, pad_top, inner_w)
+            tokens.extend(render_list_items(items, sel, inner_w, term_width, menu_title=menu_title))
+            append_blank_frame_rows(tokens, pad_bot, inner_w)
+            return tokens
 
-        if view == "main":
-            items = MAIN_MENU_ITEMS
-            sel = state.selected["main"]
-            content_rows = len(items) * 2
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.extend(render_list_items(items, sel, inner_w, term_width))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "presets":
-            items = PRESET_MENU_ITEMS
-            sel = state.selected["presets"]
-            content_rows = len(items) * 2
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.extend(render_list_items(items, sel, inner_w, term_width))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "custom_studio":
-            content_rows = 10
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
+        if view == "custom_studio":
+            inner_w, pad_top, pad_bot = compute_body_padding(term_width, term_height, 11)
+            append_blank_frame_rows(tokens, pad_top, inner_w)
 
             st_preset = STRENGTH_PRESETS[state.custom_strength_idx]
             cur_len = state.custom_length
-            card_w = min(inner_w - 4, 60 if term_width >= 72 else 36)
-            pad_l = max(0, (inner_w - card_w) // 2)
-            indent = " " * pad_l
+            card_w, pad_l, indent, box_inner_w = compute_card_geometry(
+                inner_w, max_w=108, ratio=0.84
+            )
+            top_bar, div_line, bot_line, _ = card_chrome_lines(
+                "CUSTOM PASSWORD STUDIO", box_inner_w
+            )
+            p_name = st_preset["name"]
+            sub_line = (
+                "│"
+                + make_box_row(
+                    f"  Selected Difficulty: [ {p_name} ]",
+                    f"Selected Length: [ {cur_len:>2} chars ]  ",
+                    box_inner_w,
+                )
+                + "│"
+            )
 
-            box_top = "┌── CUSTOM PASSWORD STUDIO ───────────────────────────────┐"
-            box_mid = f"│  Active Profile: {st_preset['name']:<8} │ Length: {cur_len:>2} chars                  │"
-            box_bot = "└─────────────────────────────────────────────────────────┘"
+            for line_str in (top_bar, sub_line, div_line):
+                append_card_chrome(tokens, line_str, inner_w, pad_l, indent)
 
-            for box_line in [box_top, box_mid, box_bot]:
-                cw = get_cwidth(box_line)
-                pad_r = max(0, inner_w - pad_l - cw)
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent + box_line + (" " * pad_r)))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
-            st_labels = []
-            for i, p in enumerate(STRENGTH_PRESETS):
-                if i == state.custom_strength_idx:
-                    st_labels.append(f"[ ● {p['name']} ]")
-                else:
-                    st_labels.append(f"[ {p['name']} ]")
-            st_dial = " ── ".join(st_labels)
-
-            cursor_0 = " ▶ " if state.selected["custom_row"] == 0 else "   "
-            title_0 = "1. 📊 Strength Level : "
-            badge_0 = f"◄  {st_dial}  ►" if state.selected["custom_row"] == 0 else f"   {st_dial}   "
-            row_0_cw = get_cwidth(cursor_0 + title_0 + badge_0)
-            row_0_r = max(0, inner_w - pad_l - row_0_cw)
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent))
-            if state.selected["custom_row"] == 0:
-                tokens.append(("class:cursor", cursor_0))
-                tokens.append(("class:selected_title", title_0))
-                tokens.append(("class:selected_badge", badge_0))
+            sel_row = state.selected["custom_row"]
+            total_presets = len(STRENGTH_PRESETS)
+            if box_inner_w >= 88:
+                track_w = max(2, min(10, (box_inner_w - 74) // 2))
+                conn = "─" * track_w
+                p0 = "⬤ High" if state.custom_strength_idx == 0 else "◯ High"
+                p1 = "⬤ Medium" if state.custom_strength_idx == 1 else "◯ Medium"
+                p2 = "⬤ Low" if state.custom_strength_idx == 2 else "◯ Low"
+                slider_str = f"{p0} {conn} {p1} {conn} {p2}"
+                badge_0 = f"◄ [ {p_name:^6} ] ──{slider_str}── ►" if sel_row == 0 else f"  [ {p_name:^6} ] ──{slider_str}──  "
+            elif box_inner_w >= 62:
+                p0 = "⬤ High" if state.custom_strength_idx == 0 else "◯ High"
+                p1 = "⬤ Med" if state.custom_strength_idx == 1 else "◯ Med"
+                p2 = "⬤ Low" if state.custom_strength_idx == 2 else "◯ Low"
+                slider_str = f"{p0} ── {p1} ── {p2}"
+                badge_0 = f"◄ [ {p_name} ] ─{slider_str}─ ►" if sel_row == 0 else f"  [ {p_name} ] ─{slider_str}─  "
             else:
-                tokens.append(("", cursor_0))
-                tokens.append(("class:unselected_title", title_0))
-                tokens.append(("class:unselected_badge", badge_0))
-            tokens.append(("", " " * row_0_r))
-            tokens.append(("class:border", "|\n"))
+                badge_0 = (
+                    f"◄ [ ⬤ {p_name} ] ({state.custom_strength_idx+1}/{total_presets}) ►"
+                    if sel_row == 0
+                    else f"  [ {p_name} ] ({state.custom_strength_idx+1}/{total_presets})  "
+                )
 
-            slider_len = 20
+            avail_slider = max(8, min(48, box_inner_w - 46))
             pct = (cur_len - 6) / (64 - 6)
-            knob_pos = int(pct * (slider_len - 1))
-            slider_bar = "─" * knob_pos + "●" + "─" * (slider_len - 1 - knob_pos)
+            knob_pos = int(pct * (avail_slider - 1))
+            slider_bar = "─" * knob_pos + "⬤" + "─" * (avail_slider - 1 - knob_pos)
+            badge_1 = (
+                f"◄ [ {cur_len:>2} chars ] {slider_bar} ►"
+                if sel_row == 1
+                else f"  [ {cur_len:>2} chars ] {slider_bar}  "
+            )
 
-            cursor_1 = " ▶ " if state.selected["custom_row"] == 1 else "   "
-            title_1 = "2. 📏 Password Length: "
-            badge_1 = f"◄ [ {cur_len:>2} chars ] {slider_bar} ►" if state.selected["custom_row"] == 1 else f"  [ {cur_len:>2} chars ] {slider_bar}  "
-            row_1_cw = get_cwidth(cursor_1 + title_1 + badge_1)
-            row_1_r = max(0, inner_w - pad_l - row_1_cw)
+            studio_rows = [
+                (0, "1. 📊 Difficulty Level  :", badge_0),
+                (1, "2. 📏 Password Length   :", badge_1),
+                (2, "3. 🎲 Generate Password", "[ Press Enter to Roll ]" if sel_row == 2 else "[ Ready ]"),
+                (3, "4. ↩  Back to Presets Menu", "[ Return ]"),
+            ]
 
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent))
-            if state.selected["custom_row"] == 1:
-                tokens.append(("class:cursor", cursor_1))
-                tokens.append(("class:selected_title", title_1))
-                tokens.append(("class:selected_badge", badge_1))
-            else:
-                tokens.append(("", cursor_1))
-                tokens.append(("class:unselected_title", title_1))
-                tokens.append(("class:unselected_badge", badge_1))
-            tokens.append(("", " " * row_1_r))
-            tokens.append(("class:border", "|\n"))
+            for r_idx, t_str, b_str in studio_rows:
+                is_sel = r_idx == sel_row
+                cursor = " ▶ " if is_sel else "   "
+                append_card_row(
+                    tokens,
+                    cursor + t_str,
+                    b_str,
+                    card_w,
+                    box_inner_w,
+                    inner_w,
+                    pad_l,
+                    indent,
+                    "class:selected_bar" if is_sel else "class:unselected_title",
+                )
 
-            cursor_2 = " ▶ " if state.selected["custom_row"] == 2 else "   "
-            title_2 = "3. 🎲 Generate Password                "
-            badge_2 = "[ Press Enter to Roll ]" if state.selected["custom_row"] == 2 else "[ Ready ]"
-            row_2_cw = get_cwidth(cursor_2 + title_2 + badge_2)
-            row_2_r = max(0, inner_w - pad_l - row_2_cw)
+            append_card_chrome(tokens, bot_line, inner_w, pad_l, indent)
+            append_blank_frame_rows(tokens, pad_bot, inner_w)
+            return tokens
 
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent))
-            if state.selected["custom_row"] == 2:
-                tokens.append(("class:cursor", cursor_2))
-                tokens.append(("class:selected_title", title_2))
-                tokens.append(("class:selected_badge", badge_2))
-            else:
-                tokens.append(("", cursor_2))
-                tokens.append(("class:unselected_title", title_2))
-                tokens.append(("class:unselected_badge", badge_2))
-            tokens.append(("", " " * row_2_r))
-            tokens.append(("class:border", "|\n"))
-
-            cursor_3 = " ▶ " if state.selected["custom_row"] == 3 else "   "
-            title_3 = "4. ↩  Back to Presets Menu             "
-            badge_3 = "[ Return ]"
-            row_3_cw = get_cwidth(cursor_3 + title_3 + badge_3)
-            row_3_r = max(0, inner_w - pad_l - row_3_cw)
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent))
-            if state.selected["custom_row"] == 3:
-                tokens.append(("class:cursor", cursor_3))
-                tokens.append(("class:selected_title", title_3))
-                tokens.append(("class:selected_badge", badge_3))
-            else:
-                tokens.append(("", cursor_3))
-                tokens.append(("class:unselected_title", title_3))
-                tokens.append(("class:unselected_badge", badge_3))
-            tokens.append(("", " " * row_3_r))
-            tokens.append(("class:border", "|\n"))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "result":
-            content_rows = 12
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
+        if view == "result":
+            inner_w, pad_top, pad_bot = compute_body_padding(term_width, term_height, 15)
+            append_blank_frame_rows(tokens, pad_top, inner_w)
 
             pwd = state.generated_password
-            box_width = min(inner_w - 4, max(42, get_cwidth(pwd) + 16))
-            pad_left = max(0, (inner_w - box_width) // 2)
-            pad_right = max(0, inner_w - pad_left - box_width)
-            indent = " " * pad_left
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "┌" + "─" * (box_width - 2) + "┐" + (" " * pad_right)))
-            tokens.append(("class:border", "|\n"))
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "│" + "GENERATED PASSWORD".center(box_width - 2) + "│" + (" " * pad_right)))
-            tokens.append(("class:border", "|\n"))
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "│" + " " * (box_width - 2) + "│" + (" " * pad_right)))
-            tokens.append(("class:border", "|\n"))
-
-            pwd_centered = pwd.center(box_width - 2)
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "│"))
-            tokens.append(("class:header", pwd_centered))
-            tokens.append(("", "│" + (" " * pad_right)))
-            tokens.append(("class:border", "|\n"))
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "│" + " " * (box_width - 2) + "│" + (" " * pad_right)))
-            tokens.append(("class:border", "|\n"))
-
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + "└" + "─" * (box_width - 2) + "┘" + (" " * pad_right)))
-            tokens.append(("class:border", "|\n"))
+            card_w, pad_l, indent, box_inner_w = compute_card_geometry(
+                inner_w, max_w=108, ratio=0.84
+            )
+            top_bar, div_bar, bot_bar, empty_row = card_chrome_lines(
+                "GENERATED PASSWORD OUTPUT", box_inner_w
+            )
 
             score = state.strength_info.get("score", 0)
             rating = state.strength_info.get("rating", "STRONG")
-            bar_len = 16
-            filled = int((score / 100) * bar_len)
-            meter = "█" * filled + "░" * (bar_len - filled)
+            entropy_val = state.strength_info.get("entropy", float(len(pwd) * 5.95))
 
-            info_line = f"Strength: [{meter}] {score}/100 · {rating}"
-            info_cw = get_cwidth(info_line)
-            info_pad = max(0, (inner_w - info_cw) // 2)
-            info_rem = max(0, inner_w - info_pad - info_cw)
+            append_card_chrome(tokens, top_bar, inner_w, pad_l, indent)
+            append_card_chrome(tokens, empty_row, inner_w, pad_l, indent)
+
+            pwd_disp = truncate_cwidth(pwd, box_inner_w - 6)
+            pwd_cw = get_cwidth(pwd_disp)
+            p_pad = max(0, (box_inner_w - pwd_cw) // 2)
+            p_rem = max(0, box_inner_w - p_pad - pwd_cw)
+            pad_r = max(0, inner_w - pad_l - card_w)
             tokens.append(("class:border", "|"))
-            tokens.append(("", (" " * info_pad)))
-            tokens.append(("class:selected_badge", info_line))
-            tokens.append(("", (" " * info_rem)))
+            tokens.append(("", indent + "│" + (" " * p_pad)))
+            tokens.append(("class:header", pwd_disp))
+            tokens.append(("", (" " * p_rem) + "│" + (" " * pad_r)))
             tokens.append(("class:border", "|\n"))
 
-            tokens.append(("class:border", "|"))
-            if state.flash_message:
-                flash_cw = get_cwidth(state.flash_message)
-                flash_pad = max(0, (inner_w - flash_cw) // 2)
-                flash_rem = max(0, inner_w - flash_pad - flash_cw)
-                tokens.append(("", (" " * flash_pad)))
-                tokens.append(("class:selected_badge", f"{state.flash_message}"))
-                tokens.append(("", (" " * flash_rem)))
+            append_card_chrome(tokens, empty_row, inner_w, pad_l, indent)
+            append_card_chrome(tokens, div_bar, inner_w, pad_l, indent)
+
+            meter_len = max(6, min(20, box_inner_w - 58))
+            filled = int((score / 100) * meter_len)
+            meter = "█" * filled + "░" * (meter_len - filled)
+            if box_inner_w >= 70:
+                left_meta = f"  Rating: {rating} · Score: [{meter}] {score}/100"
+                right_meta = f"Entropy: ~{entropy_val:.1f} Bits  "
             else:
-                tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
+                left_meta = f"  Score: [{meter}] {score}/100"
+                right_meta = f"~{entropy_val:.0f}b  "
+            append_card_row(
+                tokens, left_meta, right_meta, card_w, box_inner_w, inner_w, pad_l, indent, ""
+            )
 
-            act_w = min(inner_w - 4, 46)
-            act_l = max(0, (inner_w - act_w) // 2)
+            details = state.strength_info.get("details", {})
+            has_low = details["has_lowercase"] if "has_lowercase" in details else any(c.islower() for c in pwd)
+            has_upp = details["has_uppercase"] if "has_uppercase" in details else any(c.isupper() for c in pwd)
+            has_num = details["has_numbers"] if "has_numbers" in details else any(c.isdigit() for c in pwd)
+            has_sym = details["has_symbols"] if "has_symbols" in details else any(not c.isalnum() for c in pwd)
+            m_low = "✓" if has_low else "✗"
+            m_upp = "✓" if has_upp else "✗"
+            m_num = "✓" if has_num else "✗"
+            m_sym = "✓" if has_sym else "✗"
+
+            if box_inner_w >= 78:
+                comp_left = f"  Composition: [{m_low} a-z Lower]  [{m_upp} A-Z Upper]"
+                comp_right = f"[{m_num} 0-9 Digits]  [{m_sym} Symbols]  "
+            else:
+                comp_left = f"  Composition: [{m_low} Lower] [{m_upp} Upper] [{m_num} Digits] [{m_sym} Symbols]"
+                comp_right = f"Len: {len(pwd)}c  "
+            append_card_row(
+                tokens, comp_left, comp_right, card_w, box_inner_w, inner_w, pad_l, indent, ""
+            )
+
+            append_card_chrome(tokens, div_bar, inner_w, pad_l, indent)
 
             for idx, item in enumerate(RESULT_ACTION_ITEMS):
-                is_sel = (idx == state.selected["result"])
-                cursor = "  ▶  " if is_sel else "     "
-                icon_str = f"{item['icon']}  "
-                title_str = f"{item['title']:<26}"
-                row_visible = cursor + icon_str + title_str
-                row_cw = get_cwidth(row_visible)
-                row_r = max(0, inner_w - act_l - row_cw)
+                is_sel = idx == state.selected["result"]
+                cursor = " ▶ " if is_sel else "   "
+                append_card_row(
+                    tokens,
+                    f"{cursor}{item['icon']} {item['title']}",
+                    f"[ {item['badge']} ]",
+                    card_w,
+                    box_inner_w,
+                    inner_w,
+                    pad_l,
+                    indent,
+                    "class:selected_bar" if is_sel else "class:unselected_title",
+                )
 
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * act_l))
-                if is_sel:
-                    tokens.append(("class:cursor", cursor))
-                    tokens.append(("class:icon", icon_str))
-                    tokens.append(("class:selected_title", title_str))
-                else:
-                    tokens.append(("", cursor))
-                    tokens.append(("class:icon", icon_str))
-                    tokens.append(("class:unselected_title", title_str))
-                tokens.append(("", " " * row_r))
-                tokens.append(("class:border", "|\n"))
-
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "vault":
-            items = VAULT_MENU_ITEMS
-            sel = state.selected["vault"]
-            content_rows = len(items) * 2
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.extend(render_list_items(items, sel, inner_w, term_width))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "settings":
-            items = SETTINGS_MENU_ITEMS
-            sel = state.selected["settings"]
-            content_rows = len(items) * 2
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.extend(render_list_items(items, sel, inner_w, term_width))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "export":
-            items = EXPORT_MENU_ITEMS
-            sel = state.selected["export"]
-            content_rows = len(items) * 2
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.extend(render_list_items(items, sel, inner_w, term_width))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-        elif view == "category":
-            items = state.active_category_items
-            sel = state.selected["category"]
-            content_rows = len(items) * 2
-            body_rows = max(content_rows, term_height - header_rows - footer_rows)
-            extra = max(0, body_rows - content_rows)
-            pad_top = extra // 2
-            pad_bot = extra - pad_top
-
-            for _ in range(pad_top):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
-
-            tokens.extend(render_list_items(items, sel, inner_w, term_width))
-
-            for _ in range(pad_bot):
-                tokens.append(("class:border", "|"))
-                tokens.append(("", " " * inner_w))
-                tokens.append(("class:border", "|\n"))
+            append_card_chrome(tokens, bot_bar, inner_w, pad_l, indent)
+            if state.flash_message:
+                append_centered_notice(tokens, state.flash_message, inner_w)
+            append_blank_frame_rows(tokens, pad_bot, inner_w)
+            return tokens
 
         return tokens
 
     return Window(content=FormattedTextControl(_render_body))
 
 
+def _resolve_output(output: Optional[Any]) -> Any:
+    if output is not None:
+        return output
+    try:
+        from prompt_toolkit.output.defaults import create_output
+
+        return create_output(always_prefer_tty=True)
+    except Exception:
+        from prompt_toolkit.output import DummyOutput
+
+        return DummyOutput()
+
+
 def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[str, Any]]:
-    """
-    Run the unified single-session state machine without flickering.
-    """
+    """Run the unified single-session state machine without flickering."""
     state = PassBoxState()
 
     def _roll_pwd(params: Dict[str, Any]):
@@ -774,16 +584,8 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
     @kb.add("k")
     def _on_up(event):
         view = state.current_view
-        if view in ["main", "presets", "vault", "settings", "export", "category"]:
-            items_len = len(MAIN_MENU_ITEMS) if view == "main" else (
-                len(PRESET_MENU_ITEMS) if view == "presets" else (
-                    len(VAULT_MENU_ITEMS) if view == "vault" else (
-                        len(SETTINGS_MENU_ITEMS) if view == "settings" else (
-                            len(EXPORT_MENU_ITEMS) if view == "export" else len(state.active_category_items)
-                        )
-                    )
-                )
-            )
+        if view in LIST_VIEW_CONFIG:
+            items_len = len(_get_list_items(state, view))
             state.selected[view] = (state.selected[view] - 1) % items_len
         elif view == "custom_studio":
             state.selected["custom_row"] = (state.selected["custom_row"] - 1) % 4
@@ -794,16 +596,8 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
     @kb.add("j")
     def _on_down(event):
         view = state.current_view
-        if view in ["main", "presets", "vault", "settings", "export", "category"]:
-            items_len = len(MAIN_MENU_ITEMS) if view == "main" else (
-                len(PRESET_MENU_ITEMS) if view == "presets" else (
-                    len(VAULT_MENU_ITEMS) if view == "vault" else (
-                        len(SETTINGS_MENU_ITEMS) if view == "settings" else (
-                            len(EXPORT_MENU_ITEMS) if view == "export" else len(state.active_category_items)
-                        )
-                    )
-                )
-            )
+        if view in LIST_VIEW_CONFIG:
+            items_len = len(_get_list_items(state, view))
             state.selected[view] = (state.selected[view] + 1) % items_len
         elif view == "custom_studio":
             state.selected["custom_row"] = (state.selected["custom_row"] + 1) % 4
@@ -865,7 +659,7 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
                     "symbols_set": None,
                 })
                 state.push_view("result")
-            elif key in ["social", "banking", "work", "device"]:
+            elif key in ("social", "banking", "work", "device"):
                 preset_map = {
                     "social": ("🌐 Social Media", STANDARD_SYMBOLS),
                     "banking": ("🏦 Banking & Financial", BANK_SAFE_SYMBOLS),
@@ -929,9 +723,8 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
                 state.exit_action = ("audit_vault", None)
                 event.app.exit(result=state.exit_action)
             elif key == "category":
-                # Build category list
                 all_creds = excel_storage.get_all_credentials(mask_passwords=True)
-                categories = sorted(list({c.get("category", "NONE") for c in all_creds if c.get("category")}))
+                categories = sorted({c.get("category", "NONE") for c in all_creds if c.get("category")})
                 if not categories:
                     categories = ["NONE"]
                 cat_items = []
@@ -1010,16 +803,8 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
         def _make_jump(num=i):
             def _jump(event):
                 view = state.current_view
-                if view in ["main", "presets", "vault", "settings", "export", "category"]:
-                    items_len = len(MAIN_MENU_ITEMS) if view == "main" else (
-                        len(PRESET_MENU_ITEMS) if view == "presets" else (
-                            len(VAULT_MENU_ITEMS) if view == "vault" else (
-                                len(SETTINGS_MENU_ITEMS) if view == "settings" else (
-                                    len(EXPORT_MENU_ITEMS) if view == "export" else len(state.active_category_items)
-                                )
-                            )
-                        )
-                    )
+                if view in LIST_VIEW_CONFIG:
+                    items_len = len(_get_list_items(state, view))
                     idx = num - 1
                     if idx < items_len:
                         state.selected[view] = idx
@@ -1027,23 +812,11 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
             return _jump
         kb.add(str(i))(_make_jump(i))
 
-    header_window = create_framed_header_window()
-    body_window = create_body_window(state)
-    footer_window = create_framed_footer_window(state)
-
     root_container = HSplit([
-        header_window,
-        body_window,
-        footer_window,
+        create_framed_header_window(),
+        create_body_window(state),
+        create_framed_footer_window(state),
     ])
-
-    if output is None:
-        try:
-            from prompt_toolkit.output.defaults import create_output
-            output = create_output(always_prefer_tty=True)
-        except Exception:
-            from prompt_toolkit.output import DummyOutput
-            output = DummyOutput()
 
     app = Application(
         layout=Layout(root_container),
@@ -1051,9 +824,8 @@ def run_passbox_state_machine(output: Optional[Any] = None) -> Optional[Tuple[st
         style=APP_STYLE,
         full_screen=True,
         mouse_support=False,
-        output=output,
+        output=_resolve_output(output),
     )
-
     return app.run()
 
 
@@ -1065,19 +837,25 @@ def create_passbox_app(
     status_left: Optional[str] = None,
     hotkey_text: Optional[str] = None,
 ) -> Application:
-    """Legacy helper for single floating card prompts."""
+    """Create a framed prompt_toolkit Application wrapping `body_content`."""
     state = PassBoxState()
     header_window = create_framed_header_window()
 
     if body_content is None:
-        body_control = FormattedTextControl([("", "\n"), ("class:hotkey", "  Use Arrow keys to navigate. Press [q] to exit.\n")])
+        body_control = FormattedTextControl(
+            [("", "\n"), ("class:hotkey", "  Use Arrow keys to navigate. Press [q] to exit.\n")]
+        )
     elif isinstance(body_content, FormattedTextControl):
         body_control = body_content
     else:
         body_control = FormattedTextControl(body_content)
 
     body_window = Window(content=body_control)
-    footer_window = create_framed_footer_window(state)
+    footer_window = create_framed_footer_window(
+        state,
+        status_left=status_left,
+        hotkey_text=hotkey_text,
+    )
 
     root_container = HSplit([
         header_window,
@@ -1085,24 +863,13 @@ def create_passbox_app(
         footer_window,
     ])
 
-    layout = Layout(root_container)
-    kb = custom_key_bindings or KeyBindings()
-
-    if output is None:
-        try:
-            from prompt_toolkit.output.defaults import create_output
-            output = create_output(always_prefer_tty=True)
-        except Exception:
-            from prompt_toolkit.output import DummyOutput
-            output = DummyOutput()
-
     return Application(
-        layout=layout,
-        key_bindings=kb,
+        layout=Layout(root_container),
+        key_bindings=custom_key_bindings or KeyBindings(),
         style=APP_STYLE,
         full_screen=full_screen,
         mouse_support=False,
-        output=output,
+        output=_resolve_output(output),
     )
 
 
@@ -1112,41 +879,21 @@ def select_floating_card_menu(
     hotkey_text: Optional[str] = None,
     output: Optional[Any] = None,
 ) -> Optional[str]:
-    """Single menu selector with Yellow Classic ASCII Borders."""
+    """Single menu selector inside the PassBox frame."""
     selected_idx = [0]
 
     def get_menu_formatted_text():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
-
-        inner_w = max(10, term_width - 2)
-        tokens = []
-
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
-        content_rows = len(menu_items) * 2
-
-        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-        extra_rows = max(0, available_body_rows - content_rows)
-        pad_top = extra_rows // 2
-        pad_bottom = extra_rows - pad_top
-
-        for _ in range(pad_top):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
-        tokens.extend(render_list_items(menu_items, selected_idx[0], inner_w, term_width))
-
-        for _ in range(pad_bottom):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
+        term_width, term_height = get_terminal_dimensions(get_app)
+        inner_w, pad_top, pad_bottom = compute_body_padding(
+            term_width, term_height, len(menu_items) + 4
+        )
+        title_clean = (status_left or "MENU").strip("● ").strip()
+        tokens: List[Tuple[str, str]] = []
+        append_blank_frame_rows(tokens, pad_top, inner_w)
+        tokens.extend(
+            render_list_items(menu_items, selected_idx[0], inner_w, term_width, menu_title=title_clean)
+        )
+        append_blank_frame_rows(tokens, pad_bottom, inner_w)
         return tokens
 
     kb = KeyBindings()
@@ -1178,16 +925,14 @@ def select_floating_card_menu(
             return _jump
         kb.add(str(i + 1))(_make_jump(i))
 
-    menu_control = FormattedTextControl(get_menu_formatted_text)
     app = create_passbox_app(
-        body_content=menu_control,
+        body_content=FormattedTextControl(get_menu_formatted_text),
         custom_key_bindings=kb,
         full_screen=True,
         output=output,
         status_left=status_left or " ● PASSBOX ",
         hotkey_text=hotkey_text or " [↑/↓] Navigate  •  [Enter] Select  •  [q] Back ",
     )
-
     return app.run()
 
 
@@ -1228,35 +973,14 @@ def show_notice_modal_screen(
     hotkey_text: str = " [Enter] Continue  •  [q] Return ",
     output: Optional[Any] = None,
 ) -> None:
-    """
-    Render any notice, success, or confirmation card inside the full-screen Yellow ASCII Framed Container.
-    """
+    """Render any notice, success, or confirmation card inside the full-screen frame."""
+
     def get_modal_formatted_text():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
-
-        inner_w = max(10, term_width - 2)
-        tokens = []
-
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
-        content_rows = len(message_lines) + 4
-
-        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-        extra_rows = max(0, available_body_rows - content_rows)
-        pad_top = extra_rows // 2
-        pad_bottom = extra_rows - pad_top
-
-        for _ in range(pad_top):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
-        max_line_cw = max((get_cwidth(l) for l in message_lines), default=40)
+        term_width, term_height = get_terminal_dimensions(get_app)
+        inner_w, pad_top, pad_bottom = compute_body_padding(
+            term_width, term_height, len(message_lines) + 4
+        )
+        max_line_cw = max((get_cwidth(line) for line in message_lines), default=40)
         card_w = min(inner_w - 4, max(52, max_line_cw + 6))
         pad_l = max(0, (inner_w - card_w) // 2)
         indent = " " * pad_l
@@ -1264,34 +988,23 @@ def show_notice_modal_screen(
         title_cw = get_cwidth(title)
         dash_len = max(0, card_w - title_cw - 5)
         box_top = "┌── " + title + " " + ("─" * dash_len) + "┐"
-        cw_top = get_cwidth(box_top)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent + box_top + (" " * max(0, inner_w - pad_l - cw_top))))
-        tokens.append(("class:border", "|\n"))
-
-        for l in message_lines:
-            l_cw = get_cwidth(l)
-            rem_space = max(0, card_w - 4 - l_cw)
-            line_str = "│ " + l + (" " * rem_space) + " │"
-            cw_l = get_cwidth(line_str)
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + line_str + (" " * max(0, inner_w - pad_l - cw_l))))
-            tokens.append(("class:border", "|\n"))
-
         box_bot = "└" + ("─" * (card_w - 2)) + "┘"
-        cw_bot = get_cwidth(box_bot)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent + box_bot + (" " * max(0, inner_w - pad_l - cw_bot))))
-        tokens.append(("class:border", "|\n"))
 
-        for _ in range(pad_bottom):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
+        tokens: List[Tuple[str, str]] = []
+        append_blank_frame_rows(tokens, pad_top, inner_w)
+        append_card_chrome(tokens, box_top, inner_w, pad_l, indent)
 
+        for line in message_lines:
+            l_cw = get_cwidth(line)
+            rem_space = max(0, card_w - 4 - l_cw)
+            append_card_chrome(tokens, "│ " + line + (" " * rem_space) + " │", inner_w, pad_l, indent)
+
+        append_card_chrome(tokens, box_bot, inner_w, pad_l, indent)
+        append_blank_frame_rows(tokens, pad_bot, inner_w)
         return tokens
 
     kb = KeyBindings()
+
     @kb.add("enter")
     @kb.add("space")
     @kb.add("q")
@@ -1299,9 +1012,8 @@ def show_notice_modal_screen(
     def _exit_modal(event):
         event.app.exit()
 
-    menu_control = FormattedTextControl(get_modal_formatted_text)
     app = create_passbox_app(
-        body_content=menu_control,
+        body_content=FormattedTextControl(get_modal_formatted_text),
         custom_key_bindings=kb,
         full_screen=True,
         output=output,
@@ -1309,4 +1021,3 @@ def show_notice_modal_screen(
         hotkey_text=hotkey_text,
     )
     app.run()
-

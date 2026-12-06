@@ -1,30 +1,35 @@
 """
 Vault Viewer, Search & Manager Flow (`passbox.ui.vault_viewer_flow`).
 
-Full-screen interactive Credential Explorer inside the Yellow Classic ASCII Framed Container:
+Full-screen interactive Credential Explorer inside the PassBox framed container:
   - Interactive Search Query Filter
   - Scrollable / Selectable Credential List
   - In-frame Reveal, Copy, Edit, and Delete actions
 """
 
-import shutil
-from typing import Optional, Dict, Any, List
-from prompt_toolkit.application import Application
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.layout import Layout, HSplit, Window
-from prompt_toolkit.layout.controls import FormattedTextControl
+from typing import Dict, List
+
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.utils import get_cwidth
+from prompt_toolkit.layout.controls import FormattedTextControl
 
 from passbox import excel_storage
 from passbox.clipboard import copy_to_clipboard
-from passbox.ui.app import create_passbox_app, show_notice_modal_screen
+from passbox.ui.app import create_passbox_app
+from passbox.ui.components import (
+    append_blank_frame_rows,
+    append_card_chrome,
+    append_card_row,
+    append_centered_notice,
+    card_chrome_lines,
+    compute_body_padding,
+    compute_card_geometry,
+    get_terminal_dimensions,
+    truncate_cwidth,
+)
 
 
 def render_vault_viewer_screen() -> None:
-    """
-    Interactive full-screen Vault Credential Explorer.
-    """
+    """Interactive full-screen Vault Credential Explorer."""
     search_query = [""]
     selected_idx = [0]
     is_searching = [False]
@@ -36,130 +41,144 @@ def render_vault_viewer_screen() -> None:
         q = search_query[0].strip().lower()
         if not q:
             return all_creds
-        res = []
-        for c in all_creds:
-            s = str(c.get("site_name", "")).lower()
-            u = str(c.get("username", "")).lower()
-            cat = str(c.get("category", "")).lower()
-            n = str(c.get("notes", "")).lower()
-            if q in s or q in u or q in cat or q in n:
-                res.append(c)
-        return res
+        return [
+            c
+            for c in all_creds
+            if q in str(c.get("site_name", "")).lower()
+            or q in str(c.get("username", "")).lower()
+            or q in str(c.get("category", "")).lower()
+            or q in str(c.get("notes", "")).lower()
+        ]
 
     def get_viewer_formatted_text():
-        try:
-            term_width = get_app().output.get_size().columns
-            term_height = get_app().output.get_size().rows
-        except Exception:
-            size = shutil.get_terminal_size(fallback=(80, 24))
-            term_width, term_height = size.columns, size.lines
-
-        inner_w = max(10, term_width - 2)
-        tokens = []
-
-        header_rows = 10 if term_width >= 72 else 5
-        footer_rows = 3
-        
+        term_width, term_height = get_terminal_dimensions()
         creds = _get_filtered_creds()
         if selected_idx[0] >= len(creds):
             selected_idx[0] = max(0, len(creds) - 1)
 
-        # Calculate visible table rows
-        table_capacity = max(4, term_height - header_rows - footer_rows - 7)
-        start_idx = max(0, min(selected_idx[0] - (table_capacity // 2), max(0, len(creds) - table_capacity)))
+        header_rows = 10 if term_width >= 72 else 5
+        table_capacity = max(4, term_height - header_rows - 10)
+        start_idx = max(
+            0, min(selected_idx[0] - (table_capacity // 2), max(0, len(creds) - table_capacity))
+        )
         visible_creds = creds[start_idx : start_idx + table_capacity]
 
         content_rows = len(visible_creds) + 6
-        available_body_rows = max(content_rows, term_height - header_rows - footer_rows)
-        extra_rows = max(0, available_body_rows - content_rows)
-        pad_top = extra_rows // 2
-        pad_bottom = extra_rows - pad_top
+        inner_w, pad_top, pad_bottom = compute_body_padding(
+            term_width, term_height, content_rows
+        )
+        card_w, pad_l, indent, box_inner_w = compute_card_geometry(
+            inner_w, min_w=56, max_w=108, ratio=0.86
+        )
+        box_top, div_line, box_bot, _ = card_chrome_lines(
+            "VAULT CREDENTIAL EXPLORER", box_inner_w
+        )
 
-        for _ in range(pad_top):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
+        tokens = []
+        append_blank_frame_rows(tokens, pad_top, inner_w)
+        append_card_chrome(tokens, box_top, inner_w, pad_l, indent)
 
-        card_w = min(inner_w - 4, 74 if term_width >= 80 else 46)
-        pad_l = max(0, (inner_w - card_w) // 2)
-        indent = " " * pad_l
-
-        # Search Bar Box
         q_disp = search_query[0]
         if is_searching[0]:
-            search_title = f"Search Query: [ {q_disp}_ ] (Press Enter when done)"
+            search_title = f"  🔍 Search Query: [ {q_disp}_ ] (Press Enter when done)"
+            search_right = ""
         else:
-            search_title = f"Search Filter: [ {q_disp or 'Type / to search'} ] ({len(creds)} found)"
+            search_title = f"  🔍 Search Filter: [ {q_disp or 'Type / to search'} ]"
+            search_right = f"({len(creds)} accounts found)  "
 
-        box_top = "┌── VAULT CREDENTIAL EXPLORER ────────────────────────────┐"
-        cw_top = get_cwidth(box_top)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent + box_top + (" " * max(0, inner_w - pad_l - cw_top))))
-        tokens.append(("class:border", "|\n"))
+        append_card_row(
+            tokens,
+            search_title,
+            search_right,
+            card_w,
+            box_inner_w,
+            inner_w,
+            pad_l,
+            indent,
+            "class:selected_badge" if is_searching[0] else "class:unselected_badge",
+        )
+        append_card_chrome(tokens, div_line, inner_w, pad_l, indent)
 
-        s_line = f"│ 🔍 {search_title:<54} │"
-        cw_s = get_cwidth(s_line)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent))
-        tokens.append(("class:selected_badge" if is_searching[0] else "class:unselected_badge", s_line))
-        tokens.append(("", " " * max(0, inner_w - pad_l - cw_s)))
-        tokens.append(("class:border", "|\n"))
+        col_site = max(14, int(box_inner_w * 0.28))
+        col_user = max(14, int(box_inner_w * 0.26))
+        col_cat = max(10, int(box_inner_w * 0.18))
+        col_pwd = max(8, box_inner_w - col_site - col_user - col_cat - 14)
 
-        div_line = "├─────────────────────────────────────────────────────────┤"
-        cw_div = get_cwidth(div_line)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent + div_line + (" " * max(0, inner_w - pad_l - cw_div))))
-        tokens.append(("class:border", "|\n"))
+        hdr_line = (
+            "   "
+            + "Service".ljust(col_site)
+            + " │ "
+            + "Username".ljust(col_user)
+            + " │ "
+            + "Category".ljust(col_cat)
+            + " │ "
+            + "Password".ljust(col_pwd)
+        )
+        append_card_row(
+            tokens,
+            hdr_line,
+            "",
+            card_w,
+            box_inner_w,
+            inner_w,
+            pad_l,
+            indent,
+            "class:unselected_badge",
+        )
+        append_card_chrome(tokens, div_line, inner_w, pad_l, indent)
 
         if not creds:
-            empty_msg = "│                No credentials matched search            │"
-            cw_e = get_cwidth(empty_msg)
-            tokens.append(("class:border", "|"))
-            tokens.append(("", indent + empty_msg + (" " * max(0, inner_w - pad_l - cw_e))))
-            tokens.append(("class:border", "|\n"))
+            append_card_row(
+                tokens,
+                "  No credentials matched search",
+                "",
+                card_w,
+                box_inner_w,
+                inner_w,
+                pad_l,
+                indent,
+                "class:unselected_title",
+            )
         else:
             for rel_i, item in enumerate(visible_creds):
                 abs_i = start_idx + rel_i
-                is_sel = (abs_i == selected_idx[0])
+                is_sel = abs_i == selected_idx[0]
                 cursor = " ▶ " if is_sel else "   "
-                site = str(item.get("site_name", "NONE"))[:14]
-                user = str(item.get("username", "NONE"))[:14]
-                cat = str(item.get("category", "NONE"))[:12]
                 raw_p = str(item.get("password", "NONE"))
-                pwd_show = raw_p[:10] if revealed_map.get(abs_i, False) else "••••••••"
+                pwd_show = raw_p if revealed_map.get(abs_i, False) else "••••••••"
 
-                row_str = f"│{cursor}{site:<14} │ {user:<14} │ {cat:<10} │ {pwd_show:<8}│"
-                cw_row = get_cwidth(row_str)
-                tokens.append(("class:border", "|"))
-                tokens.append(("", indent))
-                tokens.append(("class:selected_title" if is_sel else "class:unselected_title", row_str))
-                tokens.append(("", " " * max(0, inner_w - pad_l - cw_row)))
-                tokens.append(("class:border", "|\n"))
+                s_d = truncate_cwidth(str(item.get("site_name", "NONE")), col_site)
+                u_d = truncate_cwidth(str(item.get("username", "NONE")), col_user)
+                c_d = truncate_cwidth(str(item.get("category", "NONE")), col_cat)
+                p_d = truncate_cwidth(pwd_show, col_pwd)
 
-        box_bot = "└─────────────────────────────────────────────────────────┘"
-        cw_bot = get_cwidth(box_bot)
-        tokens.append(("class:border", "|"))
-        tokens.append(("", indent + box_bot + (" " * max(0, inner_w - pad_l - cw_bot))))
-        tokens.append(("class:border", "|\n"))
+                row_str = (
+                    cursor
+                    + s_d.ljust(col_site)
+                    + " │ "
+                    + u_d.ljust(col_user)
+                    + " │ "
+                    + c_d.ljust(col_cat)
+                    + " │ "
+                    + p_d.ljust(col_pwd)
+                )
+                append_card_row(
+                    tokens,
+                    row_str,
+                    "",
+                    card_w,
+                    box_inner_w,
+                    inner_w,
+                    pad_l,
+                    indent,
+                    "class:selected_bar" if is_sel else "class:unselected_title",
+                )
 
-        tokens.append(("class:border", "|"))
-        if last_flash[0]:
-            f_cw = get_cwidth(last_flash[0])
-            f_pad = max(0, (inner_w - f_cw) // 2)
-            f_rem = max(0, inner_w - f_pad - f_cw)
-            tokens.append(("", " " * f_pad))
-            tokens.append(("class:selected_badge", last_flash[0]))
-            tokens.append(("", " " * f_rem))
-            last_flash[0] = ""
-        else:
-            tokens.append(("", " " * inner_w))
-        tokens.append(("class:border", "|\n"))
-
-        for _ in range(pad_bottom):
-            tokens.append(("class:border", "|"))
-            tokens.append(("", " " * inner_w))
-            tokens.append(("class:border", "|\n"))
-
+        append_card_chrome(tokens, box_bot, inner_w, pad_l, indent)
+        flash = last_flash[0]
+        last_flash[0] = ""
+        append_centered_notice(tokens, flash, inner_w)
+        append_blank_frame_rows(tokens, pad_bottom, inner_w)
         return tokens
 
     kb = KeyBindings()
@@ -183,16 +202,15 @@ def render_vault_viewer_screen() -> None:
     def _search_type(event):
         if is_searching[0]:
             for c in event.data:
-                if c not in ["\r", "\n", "\t"]:
+                if c not in ("\r", "\n", "\t"):
                     search_query[0] += c
                     selected_idx[0] = 0
 
     @kb.add("backspace")
     def _search_backspace(event):
-        if is_searching[0]:
-            if search_query[0]:
-                search_query[0] = search_query[0][:-1]
-                selected_idx[0] = 0
+        if is_searching[0] and search_query[0]:
+            search_query[0] = search_query[0][:-1]
+            selected_idx[0] = 0
 
     @kb.add("enter")
     def _enter(event):
@@ -201,7 +219,6 @@ def render_vault_viewer_screen() -> None:
         else:
             creds = _get_filtered_creds()
             if creds and selected_idx[0] < len(creds):
-                # Toggle reveal
                 idx = selected_idx[0]
                 revealed_map[idx] = not revealed_map.get(idx, False)
 
@@ -210,8 +227,7 @@ def render_vault_viewer_screen() -> None:
         if not is_searching[0]:
             creds = _get_filtered_creds()
             if creds and selected_idx[0] < len(creds):
-                item = creds[selected_idx[0]]
-                event.app.exit(result=("edit", item))
+                event.app.exit(result=("edit", creds[selected_idx[0]]))
 
     @kb.add("c")
     def _copy_pwd(event):
@@ -242,9 +258,8 @@ def render_vault_viewer_screen() -> None:
             event.app.exit(result="quit")
 
     while True:
-        menu_control = FormattedTextControl(get_viewer_formatted_text)
         app = create_passbox_app(
-            body_content=menu_control,
+            body_content=FormattedTextControl(get_viewer_formatted_text),
             custom_key_bindings=kb,
             full_screen=True,
             status_left=" ● VAULT EXPLORER ",
@@ -254,9 +269,8 @@ def render_vault_viewer_screen() -> None:
         res = app.run()
         if isinstance(res, tuple) and res[0] == "edit":
             from passbox.ui.vault_edit_flow import render_edit_credential_screen
-            updated = render_edit_credential_screen(res[1])
-            if updated:
+
+            if render_edit_credential_screen(res[1]):
                 last_flash[0] = f"✓ Updated '{res[1].get('site_name', 'item')}'"
             continue
         break
-
